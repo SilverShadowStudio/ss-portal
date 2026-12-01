@@ -139,7 +139,11 @@ Deno.serve(async (req) => {
     if (!cronSecret || !constantTimeEqual(provided, cronSecret)) return json({ error: "Unauthorized" }, 401);
     const b = await req.json().catch(() => ({} as Record<string, unknown>));
     if (b.reminder !== true) return json({ error: "reminder: true is required" }, 400);
-    const ids = await pendingTeamAccounts(admin);
+    // Optional account_id: remind just that one person (still only if pending).
+    const pending = await pendingTeamAccounts(admin);
+    const only = typeof b.account_id === "string" ? b.account_id : null;
+    if (only && !pending.includes(only)) return json({ error: "That member isn't waiting to onboard" }, 400);
+    const ids = only ? [only] : pending;
     if (b.dry_run === true) {
       const preview: string[] = [];
       for (const id of ids) {
