@@ -223,7 +223,7 @@ function generateFsaPdf(p: SignPayload, now: Date, backgroundHex: string, contra
   const doc = makePdfDoc(backgroundHex)
   const { pdf, pageWidth, marginX, contentWidth, getY, setY, ensureSpace, writeBody, writeLabel, writeSectionHeading, addFooters, writeSigBlock } = doc
 
-  writeLabel('FSA-2.0', 14)
+  writeLabel('FSA-2.1', 14)
   try { const lw = 45, lh = lw * (91 / 600); pdf.addImage(SILVERSHADOW_LOGO_DATA_URL, 'PNG', marginX, getY() - lh, lw, lh) } catch { /* logo optional */ }
   setY(getY() + 10)
 
@@ -455,7 +455,7 @@ Deno.serve(async (req) => {
         document_type: 'service_agreement', document_id: null, account_id: accountId,
         user_id: user.id, signatory_name: fullName,
         signed_at: signedAt, ip_address: ipAddress, user_agent: userAgent,
-        acceptance_text: FSA_ACCEPTANCE_TEXT, version_code: 'FSA-2.0',
+        acceptance_text: FSA_ACCEPTANCE_TEXT, version_code: 'FSA-2.1',
         pdf_sha256: fsaSha256, signature_image_path: signatureImagePath,
       },
     ])

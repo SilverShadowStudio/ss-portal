@@ -237,7 +237,7 @@ function FsaPage({ form, today, onBack, signing, onSign }: {
     <div className="min-h-screen bg-background">
       <article className="mx-auto w-full px-6 animate-fade-in" style={{ maxWidth: "680px", paddingTop: "160px", paddingBottom: "180px" }}>
         <header>
-          <p className="uppercase text-foreground/50" style={{ fontSize: "10px", letterSpacing: "0.3em", marginBottom: "40px" }}>FSA-2.0</p>
+          <p className="uppercase text-foreground/50" style={{ fontSize: "10px", letterSpacing: "0.3em", marginBottom: "40px" }}>FSA-2.1</p>
           <h1 className="font-serif font-normal text-foreground/90" style={{ fontSize: "46px", letterSpacing: "-0.005em", lineHeight: 1.05 }}>Freelance Services &amp; Confidentiality Agreement</h1>
           <p className="uppercase text-foreground/45" style={{ fontSize: "10px", letterSpacing: "0.3em", marginTop: "40px" }}>{dateStr}</p>
         </header>
