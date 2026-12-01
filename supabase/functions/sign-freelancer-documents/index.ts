@@ -303,6 +303,23 @@ Deno.serve(async (req) => {
     }
 
     const p: SignPayload = await req.json()
+
+    // The rate is the studio's to set (Fred, 1 Dec 2026), like the role: it
+    // comes from the account (else the profile it already has), never from the
+    // form — it is quoted into clause 4 of the agreement being signed.
+    {
+      const { data: rm } = await admin.from('account_members').select('accounts(employment_type, team_rate_amount, team_rate_currency, team_rate_period)').eq('user_id', user.id).maybeSingle()
+      const ra = (rm as { accounts?: { employment_type?: string | null; team_rate_amount?: number | null; team_rate_currency?: string | null; team_rate_period?: string | null } } | null)?.accounts
+      const { data: rp } = await admin.from('freelancer_profiles').select('day_rate, rate_currency, rate_period').eq('user_id', user.id).maybeSingle()
+      const rx = rp as { day_rate?: number | null; rate_currency?: string | null; rate_period?: string | null } | null
+      if (ra?.team_rate_amount != null) {
+        p.rateAmount = Number(ra.team_rate_amount); p.rateCurrency = ra.team_rate_currency || 'GBP'; p.ratePeriod = ra.team_rate_period || 'day'
+      } else if (rx?.day_rate != null) {
+        p.rateAmount = Number(rx.day_rate); p.rateCurrency = rx.rate_currency || 'GBP'; p.ratePeriod = rx.rate_period || 'day'
+      } else if (ra?.employment_type !== 'employee') {
+        return new Response(JSON.stringify({ error: 'Your rate has not been set yet. Silver Shadow Studio will set it, then you can sign.' }), { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
+      }
+    }
     const now = new Date()
     const ipAddress = getClientIp(req)
     const userAgent = req.headers.get('user-agent') || 'unknown'

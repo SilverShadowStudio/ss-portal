@@ -87,22 +87,25 @@ Deno.serve(async (req) => {
   // The role is the admin's to set (Fred, 12 Nov 2026): it comes from the
   // account (team_role, or position for an employee), never from what the
   // member submits. Falls back to whatever the profile already holds.
-  const { data: mem } = await admin.from("account_members").select("accounts(team_role, position)").eq("user_id", user.id).maybeSingle();
-  const acctRole = (mem as { accounts?: { team_role?: string | null; position?: string | null } } | null)?.accounts;
-  const { data: existing } = await admin.from("freelancer_profiles").select("role").eq("user_id", user.id).maybeSingle();
-  const role = acctRole?.position || acctRole?.team_role || (existing as { role?: string | null } | null)?.role || null;
+  const { data: mem } = await admin.from("account_members").select("accounts(team_role, position, team_rate_amount, team_rate_currency, team_rate_period)").eq("user_id", user.id).maybeSingle();
+  const acctRole = (mem as { accounts?: { team_role?: string | null; position?: string | null; team_rate_amount?: number | null; team_rate_currency?: string | null; team_rate_period?: string | null } } | null)?.accounts;
+  const { data: existing } = await admin.from("freelancer_profiles").select("role, day_rate, rate_currency, rate_period").eq("user_id", user.id).maybeSingle();
+  const ex = existing as { role?: string | null; day_rate?: number | null; rate_currency?: string | null; rate_period?: string | null } | null;
+  const role = acctRole?.position || acctRole?.team_role || ex?.role || null;
 
-  const rateNum = typeof body.rateAmount === "number"
-    ? body.rateAmount
-    : parseFloat(String(body.rateAmount ?? "").replace(/[^0-9.]/g, ""));
+  // The rate is the studio's to set too (Fred, 1 Dec 2026): the account's rate,
+  // else what the profile already holds — never what the member submits.
+  const rateNum = acctRole?.team_rate_amount != null ? Number(acctRole.team_rate_amount) : (ex?.day_rate != null ? Number(ex.day_rate) : NaN);
+  const rateCurrency = acctRole?.team_rate_amount != null ? (acctRole.team_rate_currency || "GBP") : (ex?.rate_currency || "GBP");
+  const ratePeriod = acctRole?.team_rate_amount != null ? (acctRole.team_rate_period || "day") : (ex?.rate_period || "day");
 
   const { error: upErr } = await admin
     .from("freelancer_profiles")
     .update({
       role,
       day_rate: Number.isFinite(rateNum) && rateNum > 0 ? rateNum : null,
-      rate_currency: s(body.rateCurrency) || "GBP",
-      rate_period: s(body.ratePeriod) || "day",
+      rate_currency: rateCurrency,
+      rate_period: ratePeriod,
       flat_number: s(body.flatNumber) || null,
       house_number: s(body.houseNumber) || null,
       street_name: s(body.streetName) || null,

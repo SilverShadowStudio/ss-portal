@@ -360,7 +360,7 @@ export function AccountList({
   // Portal-emails viewer, opened from the account-card mail icon.
   const [emailsModal, setEmailsModal] = useState<{ accountId: string; name: string } | null>(null);
   // Admin edit of a team member's admin-owned info (name/engagement/position/salary/role).
-  const [editMember, setEditMember] = useState<null | { accountId: string; userId: string | null; firstName: string; lastName: string; engagement: "freelancer" | "employee"; position: string; salary: string; role: string; startDate: string; sales: boolean }>(null);
+  const [editMember, setEditMember] = useState<null | { accountId: string; userId: string | null; firstName: string; lastName: string; engagement: "freelancer" | "employee"; position: string; salary: string; role: string; startDate: string; sales: boolean; rateAmount: string; rateCurrency: string; ratePeriod: string }>(null);
   const [savingMember, setSavingMember] = useState(false);
   // Templates for the template-pick step
   const [teamTemplates, setTeamTemplates] = useState<Array<{ id: string; name: string; description: string | null; default_fields: Record<string, unknown> }>>([]);
@@ -427,6 +427,17 @@ export function AccountList({
   >({ state: "idle" });
   const [inviteRole, setInviteRole] = useState("");
   const [inviteSales, setInviteSales] = useState(false);
+  // The rate the member will see in onboarding and sign in their agreement —
+  // the studio's to set, never theirs (Fred, 1 Dec 2026).
+  const [inviteRate, setInviteRate] = useState({ amount: "", currency: "GBP", period: "day" });
+  const inviteRateNum = parseFloat(inviteRate.amount.replace(/[^0-9.]/g, ""));
+  const inviteRateOk = inviteRateNum > 0;
+  async function applyInviteRate(accountId: string) {
+    const { error } = await supabase.from("accounts").update({
+      team_rate_amount: inviteRateNum, team_rate_currency: inviteRate.currency, team_rate_period: inviteRate.period,
+    } as any).eq("id", accountId);
+    if (error) toast({ title: "Invited, but the rate wasn't saved", description: `${error.message} — open their card, Edit member, and set it.`, variant: "destructive" });
+  }
 
   // Airtable pre-flight match panel. Populated by a debounced lookup on
   // the company-name input — surfaces existing Clients rows so the admin
@@ -1144,9 +1155,15 @@ export function AccountList({
   // Open the edit-member dialog, pulling the current admin-owned fields.
   async function openEditMember(group: AccountGroup) {
     const u = group.users?.[0];
-    const { data: acct } = await supabase.from("accounts").select("employment_type, position, gross_salary_annual, team_role, work_start_date").eq("id", group.account_id).maybeSingle();
-    const { data: fp } = u ? await supabase.from("freelancer_profiles").select("role, day_rate").eq("user_id", u.user_id).maybeSingle() : { data: null } as any;
-    const a = acct as { employment_type?: string | null; position?: string | null; gross_salary_annual?: number | null; team_role?: string | null; work_start_date?: string | null } | null;
+    const { data: acct } = await supabase.from("accounts").select("employment_type, position, gross_salary_annual, team_role, work_start_date, team_rate_amount, team_rate_currency, team_rate_period" as any).eq("id", group.account_id).maybeSingle();
+    const { data: fp } = u ? await supabase.from("freelancer_profiles").select("role, day_rate, rate_currency, rate_period").eq("user_id", u.user_id).maybeSingle() : { data: null } as any;
+    const a = acct as { employment_type?: string | null; position?: string | null; gross_salary_annual?: number | null; team_role?: string | null; work_start_date?: string | null; team_rate_amount?: number | null; team_rate_currency?: string | null; team_rate_period?: string | null } | null;
+    const f = fp as { day_rate?: number | null; rate_currency?: string | null; rate_period?: string | null } | null;
+    // The studio's rate: the account's, else the one already on their profile.
+    const rate = a?.team_rate_amount != null
+      ? { amount: String(a.team_rate_amount), currency: a.team_rate_currency || "GBP", period: a.team_rate_period || "day" }
+      : f?.day_rate != null ? { amount: String(f.day_rate), currency: f.rate_currency || "GBP", period: f.rate_period || "day" }
+      : { amount: "", currency: "GBP", period: "day" };
     const nameParts = (group.company_name || "").trim().split(/\s+/);
     setEditMember({
       accountId: group.account_id,
@@ -1159,6 +1176,7 @@ export function AccountList({
       role: (fp as { role?: string | null } | null)?.role ?? a?.team_role ?? "",
       startDate: a?.work_start_date ?? "",
       sales: !!u?.user_id && salesShared.has(u.user_id),
+      rateAmount: rate.amount, rateCurrency: rate.currency, ratePeriod: rate.period,
     });
   }
 
@@ -1170,6 +1188,9 @@ export function AccountList({
     if (isEmp && (!m.position.trim() || !(parseFloat(m.salary.replace(/[^0-9.]/g, "")) > 0))) {
       toast({ title: "Position and gross salary are required for an employee", variant: "destructive" }); return;
     }
+    const rateNum = parseFloat(m.rateAmount.replace(/[^0-9.]/g, ""));
+    const hasRate = !isEmp && rateNum > 0;
+    if (!isEmp && m.rateAmount.trim() && !hasRate) { toast({ title: "Enter the rate as a number, e.g. 12.50", variant: "destructive" }); return; }
     setSavingMember(true);
     try {
       const fullName = `${m.firstName.trim()} ${m.lastName.trim()}`.trim();
@@ -1180,13 +1201,18 @@ export function AccountList({
         gross_salary_annual: isEmp ? parseFloat(m.salary.replace(/[^0-9.]/g, "")) || null : null,
         team_role: isEmp ? (m.position.trim() || null) : (m.role.trim() || null),
         work_start_date: m.startDate || null,
-      }).eq("id", m.accountId);
+        // The studio sets the rate (Fred, 1 Dec 2026); members only see it.
+        team_rate_amount: hasRate ? rateNum : null,
+        team_rate_currency: hasRate ? m.rateCurrency : null,
+        team_rate_period: hasRate ? m.ratePeriod : null,
+      } as any).eq("id", m.accountId);
       if (aErr) throw aErr;
       if (m.userId) {
         const { error: fErr } = await supabase.from("freelancer_profiles").update({
           first_name: m.firstName.trim(),
           last_name: m.lastName.trim(),
           role: isEmp ? (m.position.trim() || null) : (m.role.trim() || null),
+          ...(hasRate ? { day_rate: rateNum, rate_currency: m.rateCurrency, rate_period: m.ratePeriod } : {}),
         }).eq("user_id", m.userId);
         if (fErr) throw fErr;
       }
@@ -1277,6 +1303,7 @@ export function AccountList({
       toast({ title: "Email and role are required", variant: "destructive" });
       return;
     }
+    if (!inviteRateOk) { toast({ title: "Set their rate first", variant: "destructive" }); return; }
     setIsCreating(true);
     try {
       const { data: { session } } = await supabase.auth.getSession();
@@ -1292,6 +1319,7 @@ export function AccountList({
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || data?.error) throw new Error(data?.error || `HTTP ${res.status}`);
+      if (data.accountId) await applyInviteRate(data.accountId as string);
 
       const { error } = await supabase.from("scheduled_invites").insert({
         account_id: data.accountId, email, send_at: when.toISOString(), created_by: session.user.id,
@@ -1303,7 +1331,7 @@ export function AccountList({
         description: `${email} will be invited on ${when.toLocaleString("en-GB", { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })}.`,
       });
       setSendLater(null);
-      setInviteEmail(""); setInviteRole("");
+      setInviteEmail(""); setInviteRole(""); setInviteRate({ amount: "", currency: "GBP", period: "day" });
       setIsAddDialogOpen(false);
       fetchAccounts();
       fetchInvites();
@@ -1326,6 +1354,10 @@ export function AccountList({
         toast({ title: "Please select a role", variant: "destructive" });
         return;
       }
+      if (!inviteRateOk) {
+        toast({ title: "Please set their rate", variant: "destructive" });
+        return;
+      }
       setIsCreating(true);
       try {
         const ok = await postInvite({
@@ -1336,6 +1368,12 @@ export function AccountList({
           role: inviteRole,
         });
         if (ok) {
+          {
+            const { data: acctR } = await supabase.from("accounts").select("id")
+              .eq("account_type", "team").eq("company_name", email).order("created_at", { ascending: false }).limit(1).maybeSingle();
+            if (acctR) await applyInviteRate((acctR as { id: string }).id);
+            else toast({ title: "Invited, but the rate wasn't saved", description: "Open their card, Edit member, and set it.", variant: "destructive" });
+          }
           if (inviteSales) {
             // The invite only reports success, so find the member it just created.
             const { data: acct } = await supabase.from("accounts").select("id")
@@ -1352,6 +1390,7 @@ export function AccountList({
           setInviteEmail("");
           setInviteRole("");
           setInviteSales(false);
+          setInviteRate({ amount: "", currency: "GBP", period: "day" });
           setResultBanner({ email });
           setIsAddDialogOpen(false);
           fetchAccounts();
@@ -1665,6 +1704,21 @@ export function AccountList({
                         {TEAM_ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
                       </select>
                     </div>
+                    <div className="space-y-1">
+                      <label className="text-xs text-muted-foreground">Rate *</label>
+                      <div className="grid grid-cols-3 gap-2">
+                        <Input inputMode="decimal" value={inviteRate.amount} onChange={(e) => setInviteRate((r) => ({ ...r, amount: e.target.value }))} placeholder="12.50" />
+                        <select value={inviteRate.currency} onChange={(e) => setInviteRate((r) => ({ ...r, currency: e.target.value }))}
+                          className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring">
+                          <option value="GBP">GBP</option><option value="EUR">EUR</option><option value="USD">USD</option>
+                        </select>
+                        <select value={inviteRate.period} onChange={(e) => setInviteRate((r) => ({ ...r, period: e.target.value }))}
+                          className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring">
+                          <option value="hour">Per hour</option><option value="day">Per day</option><option value="week">Per week</option><option value="month">Per month</option>
+                        </select>
+                      </div>
+                      <p className="text-[10px] text-muted-foreground/70">They see it in onboarding and sign it in their agreement. They can't change it.</p>
+                    </div>
                     <label className="flex cursor-pointer items-start gap-3 rounded-md border border-white/10 px-3 py-2.5">
                       <input type="checkbox" checked={inviteSales} onChange={(e) => setInviteSales(e.target.checked)} className="mt-0.5 accent-[#C9A96A]" />
                       <span>
@@ -1681,8 +1735,8 @@ export function AccountList({
                           until they're filled rather than failing at Schedule. */}
                       <Button variant="ghost"
                         onClick={() => setSendLater({ email: inviteEmail.trim().toLowerCase(), role: inviteRole })}
-                        disabled={isCreating || !inviteEmail.trim() || !inviteRole}
-                        title={!inviteEmail.trim() || !inviteRole ? "Enter an email and role first" : undefined}
+                        disabled={isCreating || !inviteEmail.trim() || !inviteRole || !inviteRateOk}
+                        title={!inviteEmail.trim() || !inviteRole || !inviteRateOk ? "Enter an email, role and rate first" : undefined}
                         className="border border-white/12 text-foreground/75">
                         Send later
                       </Button>
@@ -2674,6 +2728,23 @@ export function AccountList({
                     {editMember.role && !(TEAM_ROLES as readonly string[]).includes(editMember.role) && <option value={editMember.role}>{editMember.role}</option>}
                     {TEAM_ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
                   </select></div>
+              )}
+              {editMember.engagement === "freelancer" && (
+                <div className="col-span-2 space-y-1">
+                  <label className="text-xs text-muted-foreground">Rate</label>
+                  <div className="grid grid-cols-3 gap-2">
+                    <Input inputMode="decimal" value={editMember.rateAmount} onChange={(e) => setEditMember((m) => m && { ...m, rateAmount: e.target.value })} placeholder="12.50" />
+                    <select value={editMember.rateCurrency} onChange={(e) => setEditMember((m) => m && { ...m, rateCurrency: e.target.value })}
+                      className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring">
+                      <option value="GBP">GBP</option><option value="EUR">EUR</option><option value="USD">USD</option>
+                    </select>
+                    <select value={editMember.ratePeriod} onChange={(e) => setEditMember((m) => m && { ...m, ratePeriod: e.target.value })}
+                      className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring">
+                      <option value="hour">Per hour</option><option value="day">Per day</option><option value="week">Per week</option><option value="month">Per month</option>
+                    </select>
+                  </div>
+                  <p className="text-[10px] text-muted-foreground/70">Shown to them in onboarding and written into the agreement they sign. Changing it later doesn't change an agreement already signed.</p>
+                </div>
               )}
               {editMember.userId && (
                 <label className="col-span-2 flex cursor-pointer items-start gap-3 rounded-md border border-white/10 px-3 py-2.5">

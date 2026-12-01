@@ -73,7 +73,9 @@ function methodOf(form: FormData): PaymentMethod {
   return form.country && form.country !== "United Kingdom" ? "international_bank" : "uk_bank";
 }
 function requiredFor(form: FormData): (keyof FormData)[] {
-  return [...REQUIRED_FIELDS.filter((f) => !BANK_FIELDS.includes(f)), ...PAYMENT_FIELDS[methodOf(form)]];
+  // The rate isn't the member's to fill (it's set by the studio) — a missing one
+  // gets its own message rather than "complete all required fields".
+  return [...REQUIRED_FIELDS.filter((f) => !BANK_FIELDS.includes(f) && f !== "rateAmount"), ...PAYMENT_FIELDS[methodOf(form)]];
 }
 function paymentLabel(form: FormData, field: keyof FormData): string {
   if (field === "accountHolder" && methodOf(form) === "paysend") return "Name on card";
@@ -360,15 +362,21 @@ export default function Onboarding() {
     if (!user) return;
     (async () => {
       const [{ data: memberData }, { data: profileData }] = await Promise.all([
-        supabase.from("account_members").select("accounts(team_role, employment_type, position)").eq("user_id", user.id).maybeSingle(),
+        supabase.from("account_members").select("accounts(team_role, employment_type, position, team_rate_amount, team_rate_currency, team_rate_period)").eq("user_id", user.id).maybeSingle(),
         supabase.from("freelancer_profiles").select("first_name, last_name, email, role, onboarding_confirmed, flat_number, house_number, street_name, city, postcode, country, bank_name, account_holder, sort_code, account_number, payment_method, iban, swift, paysend_card_last4, day_rate, rate_currency, rate_period").eq("user_id", user.id).maybeSingle(),
       ]);
-      const acct = (memberData as { accounts?: { team_role?: string | null; employment_type?: string | null; position?: string | null } } | null)?.accounts;
+      const acct = (memberData as { accounts?: { team_role?: string | null; employment_type?: string | null; position?: string | null; team_rate_amount?: number | null; team_rate_currency?: string | null; team_rate_period?: string | null } } | null)?.accounts;
       const preset = acct?.team_role || acct?.position || null;
       // Always the studio's value — never a role left over in a saved draft.
       setForm((f) => ({ ...f, role: preset ?? (profileData as { role?: string | null } | null)?.role ?? "" }));
       setIsEmployee(acct?.employment_type === "employee");
       const p = profileData as Record<string, any> | null;
+      // The rate is the studio's too (Fred, 1 Dec 2026): the account's rate, else
+      // the one already on the profile — never a member's typing or a draft.
+      const studioRate = acct?.team_rate_amount != null
+        ? { amount: String(acct.team_rate_amount), currency: acct.team_rate_currency || "GBP", period: acct.team_rate_period || "day" }
+        : p?.day_rate != null ? { amount: String(p.day_rate), currency: p.rate_currency || "GBP", period: p.rate_period || "day" } : null;
+      setForm((f) => ({ ...f, rateAmount: studioRate?.amount ?? "", rateCurrency: studioRate?.currency ?? "GBP", ratePeriod: studioRate?.period ?? "day" }));
       if (p && p.onboarding_confirmed === false) {
         setPreSignedMode(true);
         setForm((f) => ({
@@ -395,9 +403,6 @@ export default function Onboarding() {
           // "account number" and SWIFT into "sort code" — carry them across.
           ...(!p.payment_method && p.country && p.country !== "United Kingdom" && !p.iban && !p.swift
             ? { iban: p.account_number ?? "", swift: p.sort_code ?? "" } : {}),
-          rateAmount: p.day_rate != null ? String(p.day_rate) : f.rateAmount,
-          rateCurrency: p.rate_currency ?? f.rateCurrency,
-          ratePeriod: p.rate_period ?? f.ratePeriod,
         }));
       }
     })();
@@ -460,7 +465,7 @@ export default function Onboarding() {
       return;
     }
     const rateNum = parseFloat(form.rateAmount.replace(/[^0-9.]/g, ""));
-    if (isNaN(rateNum) || rateNum <= 0) { toast({ title: "Please enter a valid rate amount", variant: "destructive" }); return; }
+    if (!isEmployee && (isNaN(rateNum) || rateNum <= 0)) { toast({ title: "Your rate hasn't been set yet", description: "Silver Shadow Studio will set it, then you can continue.", variant: "destructive" }); return; }
     setPage(2);
   }
 
@@ -481,7 +486,7 @@ export default function Onboarding() {
       return;
     }
     const rateNum = parseFloat(form.rateAmount.replace(/[^0-9.]/g, ""));
-    if (!isEmployee && (isNaN(rateNum) || rateNum <= 0)) { toast({ title: "Please enter a valid rate amount", variant: "destructive" }); return; }
+    if (!isEmployee && (isNaN(rateNum) || rateNum <= 0)) { toast({ title: "Your rate hasn't been set yet", description: "Silver Shadow Studio will set it, then you can continue.", variant: "destructive" }); return; }
     setConfirming(true);
     try {
       try { localStorage.removeItem(DRAFT_KEY); } catch { /* ignore */ }
@@ -642,24 +647,17 @@ export default function Onboarding() {
           {!isEmployee && (
           <section className="ssr-zone">
             <div className="mb-7 flex items-center gap-3 border-b border-white/[0.07] pb-3"><div className="h-px w-6 bg-gold-muted" /><span className="text-label">03 — Rate</span></div>
-            <div className="grid grid-cols-3 gap-6">
-              <div className="space-y-1.5" data-field="rateAmount">
-                <label className="text-[9px] uppercase tracking-[0.2em] text-white/40">{FIELD_LABELS.rateAmount} <span className="text-gold">*</span></label>
-                <input type="text" inputMode="decimal" value={form.rateAmount} onChange={(e) => handleChange("rateAmount", e.target.value)} onBlur={() => handleBlur("rateAmount")} placeholder="100" className={inputClass("rateAmount")} />
-                {showError("rateAmount") && <p className="font-sans text-destructive" style={{ fontSize: 10 }}>Required</p>}
-              </div>
-              <div className="space-y-1.5">
-                <label className="text-[9px] uppercase tracking-[0.2em] text-white/40">{FIELD_LABELS.rateCurrency}</label>
-                <select value={form.rateCurrency} onChange={(e) => handleChange("rateCurrency", e.target.value)} className={selectClass("rateCurrency")}>
-                  <option value="GBP">GBP</option><option value="EUR">EUR</option><option value="USD">USD</option>
-                </select>
-              </div>
-              <div className="space-y-1.5">
-                <label className="text-[9px] uppercase tracking-[0.2em] text-white/40">{FIELD_LABELS.ratePeriod}</label>
-                <select value={form.ratePeriod} onChange={(e) => handleChange("ratePeriod", e.target.value)} className={selectClass("ratePeriod")}>
-                  <option value="hour">Per hour</option><option value="day">Per day</option><option value="week">Per week</option><option value="month">Per month</option>
-                </select>
-              </div>
+            <div className="space-y-1.5" data-field="rateAmount">
+              <label className="text-[9px] uppercase tracking-[0.2em] text-white/40">Your rate</label>
+              {(() => {
+                const n = parseFloat(form.rateAmount);
+                return !isNaN(n) && n > 0 ? (
+                  <p className="font-serif text-xl text-white/90">{n.toFixed(2)} {form.rateCurrency} <span className="font-sans text-sm text-white/50">per {form.ratePeriod}</span></p>
+                ) : (
+                  <p className="font-sans text-sm text-white/60">Not set yet. Silver Shadow Studio will set your rate, then you can continue.</p>
+                );
+              })()}
+              <p className="font-sans text-white/35" style={{ fontSize: 10 }}>Set by Silver Shadow Studio. If it doesn't look right, tell us before signing.</p>
             </div>
           </section>
           )}
