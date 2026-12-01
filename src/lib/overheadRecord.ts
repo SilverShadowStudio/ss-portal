@@ -80,12 +80,14 @@ export async function recordOverheadUnattended(
   if (supplier && d.category_code) {
     const key = normalizeSupplier(supplier);
     if (key) {
+      // A Supabase query is only sent once awaited or .then()-ed — a bare `void`
+      // never left the browser, so nothing was remembered from Aug to 1 Dec 2026.
       void supabase.from("supplier_category_map" as any).upsert({
         supplier_normalized: key,
         category_code: d.category_code,
         updated_by: userData.user?.id ?? null,
         updated_at: new Date().toISOString(),
-      });
+      }).then(() => {}, () => {});
     }
   }
 

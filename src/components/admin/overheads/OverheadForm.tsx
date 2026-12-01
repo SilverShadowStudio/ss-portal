@@ -373,12 +373,14 @@ export function OverheadForm({
       const key = normalizeSupplier(form.supplier_name);
       if (key) {
         const { data: userData } = await supabase.auth.getUser();
+        // A Supabase query is only sent once awaited or .then()-ed — a bare `void`
+        // never left the browser, so nothing was remembered from Aug to 1 Dec 2026.
         void supabase.from("supplier_category_map" as any).upsert({
           supplier_normalized: key,
           category_code: form.category_code,
           updated_by: userData.user?.id ?? null,
           updated_at: new Date().toISOString(),
-        });
+        }).then(() => {}, () => {});
       }
     }
 
