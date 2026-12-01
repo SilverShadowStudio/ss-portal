@@ -180,23 +180,134 @@ function freelancerEmailHtml(firstName: string, periodLabel: string, invoiceNumb
     <p style="font-size:13px;color:#766f65;margin-top:24px">Silvershadow Studio Limited · silvershadowstudio.com</p>
   </div>`;
 }
-function summaryEmailHtml(periodLabel: string, generated: Record<string, unknown>[], skipped: Record<string, unknown>[]): string {
-  const money = (n: unknown) => `£${(Number(n) || 0).toFixed(2)}`;
-  const gRows = generated.length
-    ? generated.map((g) => `<tr><td style="padding:4px 12px 4px 0">${g.name}</td><td style="padding:4px 12px 4px 0">${g.invoiceNumber}${g.emailed ? " ✉" : ""}</td><td style="padding:4px 0;text-align:right">${money(g.gross)}</td></tr>`).join("")
-    : `<tr><td style="padding:4px 0;color:#766f65">None</td></tr>`;
-  const sRows = skipped.length
-    ? skipped.map((s) => `<tr><td style="padding:4px 12px 4px 0">${s.name}</td><td style="padding:4px 0;color:#766f65">${s.reason}</td></tr>`).join("")
-    : `<tr><td style="padding:4px 0;color:#766f65">None</td></tr>`;
-  return `<div style="font-family:Georgia,serif;color:#1b1916;max-width:560px;margin:0 auto;padding:24px;background:#EDE8E0">
-    <p style="font-size:15px"><strong>Self-bill run — ${periodLabel}</strong></p>
-    <p style="font-size:13px;color:#766f65">${generated.length} billed &amp; filed · ${skipped.length} skipped</p>
-    <p style="font-size:12px;text-transform:uppercase;letter-spacing:0.1em;color:#766f65;margin-top:20px">Billed (✉ = emailed)</p>
-    <table style="font-size:13px;border-collapse:collapse;width:100%">${gRows}</table>
-    <p style="font-size:12px;text-transform:uppercase;letter-spacing:0.1em;color:#766f65;margin-top:20px">Skipped</p>
-    <table style="font-size:13px;border-collapse:collapse;width:100%">${sRows}</table>
-    <p style="font-size:12px;color:#766f65;margin-top:24px">Skips are usually freelancers without a completed portal profile (no address/bank/country to bill against). They are picked up automatically once onboarded.</p>
-  </div>`;
+// Admin summary — the portal's dark redesign (REDESIGN.md: plum admin panel →
+// titled zones → tiles, gold accents). Each invoice opens on Dropbox ("Online",
+// or the number itself) or straight from the Dropbox folder on the studio Mac
+// ("Finder", a file:// link into the locally-synced Dropbox root).
+const LOCAL_DROPBOX_ROOT = "/Volumes/Stock 01/Silvershadow Studio Dropbox";
+const PORTAL_URL = "https://portal.silvershadowstudio.com";
+function esc(v: unknown): string {
+  return String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+const humanName = (v: unknown) => String(v ?? "").replace(/-/g, " ").replace(/\s+/g, " ").trim();
+const SOURCE_ROLE: Record<string, string> = { modeller_invoices: "Modeller", scene_manager_invoice: "Scene Manager", photographer_invoice: "Photographer" };
+function dropboxWebUrl(path: string): string {
+  const i = path.lastIndexOf("/");
+  const folder = path.slice(0, i).split("/").map(encodeURIComponent).join("/");
+  return `https://www.dropbox.com/home${folder}?preview=${encodeURIComponent(path.slice(i + 1))}`;
+}
+const finderUrl = (path: string) => "file://" + `${LOCAL_DROPBOX_ROOT}${path}`.split("/").map(encodeURIComponent).join("/");
+function summaryEmailHtml(periodLabel: string, generated: Record<string, unknown>[], skipped: Record<string, unknown>[], ranAt: Date): string {
+  const money = (n: unknown) => `£${(Number(n) || 0).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const SANS = "font-family:Arial,Helvetica,sans-serif;";
+  const SERIF = "font-family:Cinzel,Georgia,serif;";
+  const hair = (w: number) => `<div style="height:1px;width:${w}px;background:#b49a6c;line-height:1px;font-size:0;">&nbsp;</div>`;
+  const zone = (title: string, inner: string) => `
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:rgba(150,138,177,0.13);border-radius:18px;">
+      <tr><td style="padding:20px 20px 14px;">
+        <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:14px;"><tr>
+          <td style="width:24px;">${hair(24)}</td>
+          <td style="padding-left:10px;${SANS}font-size:12px;letter-spacing:0.2em;text-transform:uppercase;color:rgba(255,255,255,0.62);">${title}</td>
+        </tr></table>${inner}
+      </td></tr></table>
+      <div style="height:14px;line-height:14px;font-size:0;">&nbsp;</div>`;
+  const stat = (value: string, label: string, gold = false) => `
+            <div style="background:rgba(10,8,16,0.52);border-radius:14px;padding:14px 16px;margin-bottom:6px;">
+              <div style="${SERIF}font-size:24px;color:${gold ? "#ecd39c" : "#f2efe9"};white-space:nowrap;">${value}</div>
+              <div style="${SANS}font-size:10px;letter-spacing:0.2em;text-transform:uppercase;color:rgba(255,255,255,0.45);margin-top:4px;">${label}</div>
+            </div>`;
+
+  const notOnboarded = skipped.filter((s) => String(s.reason ?? "").startsWith("no freelancer profile") || String(s.reason ?? "").startsWith("profile missing"));
+  const otherSkips = skipped.filter((s) => !notOnboarded.includes(s) && s.reason !== "already billed" && s.reason !== "zero total" && s.reason !== "already paid");
+  const total = generated.reduce((a, g) => a + (Number(g.gross) || 0), 0);
+
+  const glance = zone("At a glance", `
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+          <td width="33%" style="padding-right:6px;vertical-align:top;">${stat(String(generated.length), "Billed &amp; filed")}</td>
+          <td width="34%" style="padding:0 3px;vertical-align:top;">${stat(money(total), "To pay", true)}</td>
+          <td width="33%" style="padding-left:6px;vertical-align:top;">${stat(String(notOnboarded.length + otherSkips.length), "Waiting")}</td>
+        </tr></table>`);
+
+  const tiles = generated.map((g) => {
+    const path = String(g.dropbox_path ?? "");
+    const web = path ? dropboxWebUrl(path) : "";
+    const num = web
+      ? `<a href="${esc(web)}" style="${SANS}font-size:12px;letter-spacing:0.06em;color:#ecd39c;border-bottom:1px solid rgba(236,211,156,0.35);">${esc(g.invoiceNumber)}</a>`
+      : `<span style="${SANS}font-size:12px;letter-spacing:0.06em;color:#ecd39c;">${esc(g.invoiceNumber)}</span>`;
+    const chip = g.emailed
+      ? `<span style="display:inline-block;margin-left:8px;padding:2px 8px;border-radius:4px;background:rgba(211,180,124,0.2);${SANS}font-size:9px;letter-spacing:0.18em;text-transform:uppercase;color:#ecd39c;">Emailed</span>`
+      : `<span style="display:inline-block;margin-left:8px;padding:2px 8px;border-radius:4px;background:rgba(255,255,255,0.08);${SANS}font-size:9px;letter-spacing:0.18em;text-transform:uppercase;color:rgba(255,255,255,0.55);">Not emailed</span>`;
+    const links = path ? `
+            <span style="float:right;${SANS}font-size:10px;letter-spacing:0.16em;text-transform:uppercase;">
+              <a href="${esc(web)}" style="color:rgba(255,255,255,0.55);">Online</a>
+              <span style="color:rgba(255,255,255,0.2);">&nbsp;·&nbsp;</span>
+              <a href="${esc(finderUrl(path))}" style="color:rgba(255,255,255,0.55);">Finder</a>
+            </span>` : "";
+    return `
+        <div style="background:rgba(10,8,16,0.52);border-radius:14px;padding:14px 16px;margin-bottom:8px;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+            <td style="vertical-align:top;">
+              <div style="${SANS}font-size:14px;color:#f2efe9;">${esc(humanName(g.name))}</div>
+              <div style="${SANS}font-size:11px;color:rgba(255,255,255,0.45);margin-top:3px;">${esc(SOURCE_ROLE[String(g.source)] ?? "Freelancer")}</div>
+            </td>
+            <td align="right" style="vertical-align:top;${SERIF}font-size:17px;color:#f2efe9;white-space:nowrap;">${money(g.gross)}</td>
+          </tr>
+          <tr><td colspan="2" style="padding-top:10px;">${num}${chip}${links}
+          </td></tr></table>
+        </div>`;
+  }).join("");
+  const billed = zone(generated.length ? "Billed · click an invoice to open it" : "Billed", generated.length ? tiles
+    : `<div style="${SANS}font-size:13px;color:rgba(255,255,255,0.45);padding:2px 2px 6px;">Nobody new to bill this time.</div>`);
+
+  const listTile = (rows: { name: string; right: string }[]) => `
+        <div style="background:rgba(10,8,16,0.52);border-radius:14px;padding:4px 16px;margin-bottom:8px;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${rows.map((r, i) => {
+            const b = i < rows.length - 1 ? "border-bottom:1px solid rgba(255,255,255,0.06);" : "";
+            return `
+            <tr><td style="padding:11px 0;${b}${SANS}font-size:14px;color:#f2efe9;">${esc(r.name)}</td>
+                <td align="right" style="padding:11px 0;${b}${SANS}font-size:12px;color:rgba(255,255,255,0.45);">${esc(r.right)}</td></tr>`;
+          }).join("")}
+          </table>
+        </div>`;
+  const waiting = notOnboarded.length ? zone("Not onboarded yet", listTile(notOnboarded.map((s) => ({
+      name: humanName(s.name),
+      right: String(s.reason).startsWith("no freelancer profile for ") ? String(s.reason).slice("no freelancer profile for ".length) : "profile missing country",
+    }))) + `
+        <div style="${SANS}font-size:11px;line-height:1.6;color:rgba(255,255,255,0.4);padding:4px 2px 4px;">No completed portal profile, so no address, bank or country to bill against. They're billed automatically the night after they onboard.</div>`) : "";
+  const problems = otherSkips.length ? zone("Could not bill", listTile(otherSkips.map((s) => ({ name: humanName(s.name), right: String(s.reason) })))) : "";
+
+  const when = ranAt.toLocaleString("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit", day: "numeric", month: "long" }).replace(",", " on");
+  return `<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;500&display=swap" rel="stylesheet">
+<style>a{text-decoration:none}</style>
+</head>
+<body style="margin:0;padding:0;background:#1b1b1b;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#1b1b1b" style="background:#1b1b1b;">
+<tr><td align="center" style="padding:32px 14px 40px;">
+  <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;">
+    <tr><td align="center" style="padding:0 0 22px;">
+      <div style="${SERIF}font-size:17px;letter-spacing:0.32em;color:rgba(242,239,233,0.82);">SILVERSHADOW</div>
+      <div style="${SANS}font-size:8px;letter-spacing:0.5em;color:rgba(242,239,233,0.5);margin-top:5px;">STUDIO</div>
+    </td></tr>
+    <tr><td bgcolor="#2a2433" style="background:#2a2433;background-image:linear-gradient(165deg,#352d42 0%,#3c2e4f 26%,#201b1f 68%,#17151a 100%);border-radius:22px;padding:32px 28px 34px;">
+      <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
+        <td style="width:48px;">${hair(48)}</td>
+        <td style="padding-left:12px;${SANS}font-size:11px;letter-spacing:0.24em;text-transform:uppercase;color:#ecd39c;">Self-bill run</td>
+      </tr></table>
+      <div style="${SERIF}font-size:30px;line-height:1.2;color:#f2efe9;margin:18px 0 6px;">${esc(periodLabel)}</div>
+      <div style="${SANS}font-size:13px;line-height:1.6;color:rgba(255,255,255,0.55);margin:0 0 26px;">Invoices raised on the freelancers' behalf, filed to Dropbox and emailed to them at ${esc(when)}.</div>
+      ${glance}${billed}${waiting}${problems}
+      <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin-top:10px;"><tr>
+        <td style="background:rgba(211,180,124,0.2);border-radius:6px;">
+          <a href="${PORTAL_URL}/admin/finance/freelancers" style="display:inline-block;padding:11px 18px;${SANS}font-size:11px;letter-spacing:0.2em;text-transform:uppercase;color:#ecd39c;">Open To Pay →</a>
+        </td>
+      </tr></table>
+    </td></tr>
+    <tr><td align="center" style="padding:22px 0 0;${SANS}font-size:10px;letter-spacing:0.16em;text-transform:uppercase;color:rgba(255,255,255,0.28);">Silvershadow Studio Limited · portal.silvershadowstudio.com</td></tr>
+  </table>
+</td></tr></table>
+</body></html>`;
 }
 
 // ── Handler ───────────────────────────────────────────────────────────────────
@@ -277,7 +388,7 @@ Deno.serve(async (req) => {
 
       // Match freelancer profile (needs country for VAT + bank for payment).
       const { data: prof } = await sb.from("freelancer_profiles")
-        .select("user_id, first_name, last_name, email, country, address, flat_number, house_number, street_name, city, postcode, bank_name, account_number, sort_code, account_holder, rate_currency")
+        .select("user_id, first_name, last_name, email, country, address, flat_number, house_number, street_name, city, postcode, bank_name, account_number, sort_code, account_holder, payment_method, iban, swift, paysend_card_last4, rate_currency")
         .ilike("email", email).maybeSingle();
       if (!prof) { skipped.push({ source, name, reason: `no freelancer profile for ${email}` }); continue; }
       if (!prof.country) { skipped.push({ source, name, reason: "profile missing country (VAT undecidable)" }); continue; }
@@ -319,6 +430,7 @@ Deno.serve(async (req) => {
           address_lines: addressLines, country: prof.country,
           vat_registered: !!row.vat_registered, vat_number: null,
           bank_name: prof.bank_name, account_holder: prof.account_holder, sort_code: prof.sort_code, account_number: prof.account_number,
+          iban: prof.iban, swift: prof.swift, payment_method: prof.payment_method, paysend_card_last4: prof.paysend_card_last4,
         },
       };
       const net = lines.reduce((s, l) => s + (l.amount || 0), 0) || Number(row.invoice_total);
@@ -372,7 +484,7 @@ Deno.serve(async (req) => {
   // a catch-up run stays silent unless it billed someone.
   if (!doDry && (!catchUp || generated.length > 0)) {
     const periodLabel = `${MONTHS[month - 1]} ${year}`;
-    await sendEmail(ADMIN_EMAIL, `Self-bill run — ${periodLabel}: ${generated.length} billed, ${skipped.length} skipped`, summaryEmailHtml(periodLabel, generated, skipped))
+    await sendEmail(ADMIN_EMAIL, `Self-bill run — ${periodLabel}: ${generated.length} billed, ${skipped.length} skipped`, summaryEmailHtml(periodLabel, generated, skipped, new Date()))
       .catch(() => {});
   }
 
