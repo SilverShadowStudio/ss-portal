@@ -625,8 +625,12 @@ async function fileOne(req: Request, sb: SB): Promise<Record<string, unknown>> {
   // file: Fred deleted one from Dropbox (11 Nov) and every re-drop was still
   // turned away as "already filed". So the folder is checked, by name only;
   // if the name has gone, this drop is filed afresh, under today's naming.
+  //
+  // A "to check" drop that filed nothing (no Dropbox path — e.g. the books step
+  // failed, as on 1 Dec when the AI model was retired) doesn't count: dropping
+  // it again is the retry.
   const { data: prior } = dryRun ? { data: null } : await sb.from('document_inbox').select('id, dropbox_path')
-    .eq('sha256', hash).in('status', ['filed', 'to_check']).order('created_at', { ascending: false }).limit(1).maybeSingle()
+    .eq('sha256', hash).or('status.eq.filed,and(status.eq.to_check,dropbox_path.not.is.null)').order('created_at', { ascending: false }).limit(1).maybeSingle()
   let refiledFrom: string | null = null
   if (prior?.dropbox_path) {
     let present: boolean | null = null
