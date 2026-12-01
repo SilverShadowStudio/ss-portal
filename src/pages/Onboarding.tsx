@@ -95,7 +95,7 @@ const COUNTRIES = [
   "Romania","Russia","Saudi Arabia","Serbia","Singapore","Slovakia","Slovenia",
   "South Africa","South Korea","Spain","Sri Lanka","Sweden","Switzerland","Taiwan",
   "Tanzania","Thailand","Tunisia","Turkey","Ukraine","United Arab Emirates",
-  "United Kingdom","United States","Uruguay","Venezuela","Vietnam","Zimbabwe",
+  "United Kingdom","United States","Uruguay","Uzbekistan","Venezuela","Vietnam","Zimbabwe",
 ];
 
 // ── Country combobox ───────────────────────────────────────────────────────────
