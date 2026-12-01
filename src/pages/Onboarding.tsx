@@ -391,6 +391,10 @@ export default function Onboarding() {
           iban: p.iban ?? f.iban,
           swift: p.swift ?? f.swift,
           paysendLast4: p.paysend_card_last4 ?? f.paysendLast4,
+          // Before the payment choice existed, people abroad typed their IBAN into
+          // "account number" and SWIFT into "sort code" — carry them across.
+          ...(!p.payment_method && p.country && p.country !== "United Kingdom" && !p.iban && !p.swift
+            ? { iban: p.account_number ?? "", swift: p.sort_code ?? "" } : {}),
           rateAmount: p.day_rate != null ? String(p.day_rate) : f.rateAmount,
           rateCurrency: p.rate_currency ?? f.rateCurrency,
           ratePeriod: p.rate_period ?? f.ratePeriod,
