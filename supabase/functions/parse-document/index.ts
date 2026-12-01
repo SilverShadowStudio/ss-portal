@@ -16,12 +16,14 @@ function json(data: Record<string, unknown>, status = 200) {
 const ALLOWED_MIME = ['application/pdf', 'image/jpeg', 'image/png']
 // Primary model with PDF/image document support; fall back to the alias proven
 // in parse-signature if the primary errors.
+// 1 Dec 2026: claude-sonnet-4-5 was retired on 30 Nov 2026 (every parse 404'd);
+// moved to the current Sonnet, claude-sonnet-5-5.
 // Both point at the proven model used across the app (parse-signature etc.).
 // The old primary 'claude-sonnet-4-6' was an invalid id that always 400'd, so
 // every parse silently ran on the fallback with no real backup. With the retry
 // loop this now gives up to 6 attempts (3 per "model") on a known-good model.
-const PRIMARY_MODEL = 'claude-sonnet-4-5'
-const FALLBACK_MODEL = 'claude-sonnet-4-5'
+const PRIMARY_MODEL = 'claude-sonnet-5-5'
+const FALLBACK_MODEL = 'claude-sonnet-5-5'
 
 const INVOICE_SCHEMA = `{
   "client_name": "string",
@@ -293,7 +295,7 @@ async function callAnthropic(
       model,
       // Generous ceiling — a detailed invoice with many line items can exceed
       // 2048 tokens of JSON, which truncates the output into unparseable JSON.
-      max_tokens: 4096,
+      max_tokens: 16000, // thinking now counts toward it (Sonnet 5.5 thinks by default)
       system: systemPrompt(documentType, categories),
       messages: [
         {
@@ -435,7 +437,9 @@ Deno.serve(async (req) => {
   const anthropicData = await res.json()
   // Guard against a truncated response (hit max_tokens) — its JSON is incomplete.
   const stopReason: string | undefined = anthropicData.stop_reason
-  const text: string = anthropicData.content?.[0]?.text ?? ''
+  // Current models can open with a (possibly empty) thinking block, so take the
+  // text blocks rather than content[0].
+  const text: string = (anthropicData.content ?? []).filter((b: { type?: string }) => b.type === 'text').map((b: { text?: string }) => b.text ?? '').join('')
   const raw = text.trim().replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/```\s*$/, '').trim()
 
   // Parse defensively: direct parse, then the outermost {...} block in case the

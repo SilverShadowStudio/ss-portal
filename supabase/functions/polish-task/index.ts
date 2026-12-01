@@ -53,8 +53,10 @@ serve(async (req) => {
         "content-type": "application/json",
       },
       body: JSON.stringify({
-        model: "claude-sonnet-4-5",
-        max_tokens: 1000,
+        // claude-sonnet-4-5 retired 30 Nov 2026. Current models reject a forced
+        // tool call, so the answer comes back as schema-constrained JSON instead.
+        model: "claude-sonnet-5-5",
+        max_tokens: 8000, // room for thinking (on by default on Sonnet 5.5)
         system: SYSTEM_PROMPT,
         messages: [
           {
@@ -67,11 +69,10 @@ serve(async (req) => {
               `mentioned, set deliveryDate to YYYY-MM-DD. If no date is mentioned, omit deliveryDate.`,
           },
         ],
-        tools: [
-          {
-            name: "format_task",
-            description: "Return polished title, brief, and optional delivery date.",
-            input_schema: {
+        output_config: {
+          format: {
+            type: "json_schema",
+            schema: {
               type: "object",
               properties: {
                 title: { type: "string" },
@@ -83,10 +84,10 @@ serve(async (req) => {
                 },
               },
               required: ["title", "description"],
+              additionalProperties: false,
             },
           },
-        ],
-        tool_choice: { type: "tool", name: "format_task" },
+        },
       }),
     });
 
@@ -100,10 +101,12 @@ serve(async (req) => {
     }
 
     const data = await response.json();
-    const toolUse = (data?.content ?? []).find(
-      (b: { type: string }) => b.type === "tool_use",
-    ) as { input?: { title?: string; description?: string; deliveryDate?: string } } | undefined;
-    const parsed = toolUse?.input ?? null;
+    const text = (data?.content ?? [])
+      .filter((b: { type: string }) => b.type === "text")
+      .map((b: { text?: string }) => b.text ?? "")
+      .join("");
+    let parsed: { title?: string; description?: string; deliveryDate?: string } | null = null;
+    try { parsed = text ? JSON.parse(text) : null; } catch { parsed = null; }
     if (!parsed?.title || !parsed?.description) {
       return json({ error: "no output" }, 500);
     }

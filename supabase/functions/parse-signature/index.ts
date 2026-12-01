@@ -61,8 +61,8 @@ Deno.serve(async (req) => {
       'content-type': 'application/json',
     },
     body: JSON.stringify({
-      model: 'claude-sonnet-4-5',
-      max_tokens: 500,
+      model: 'claude-sonnet-5-5', // claude-sonnet-4-5 retired 30 Nov 2026
+      max_tokens: 8000, // room for thinking (on by default on Sonnet 5.5)
       system:
         'You are a contact information extractor. Extract structured contact info from email signatures. ' +
         'Return ONLY a valid JSON object with exactly these fields: ' +
@@ -83,7 +83,9 @@ Deno.serve(async (req) => {
   }
 
   const anthropicData = await anthropicRes.json()
-  const text: string = anthropicData.content?.[0]?.text ?? ''
+  // Current models can open with a (possibly empty) thinking block, so take the
+  // text blocks rather than content[0].
+  const text: string = (anthropicData.content ?? []).filter((b: { type?: string }) => b.type === 'text').map((b: { text?: string }) => b.text ?? '').join('')
 
   const raw = text.trim().replace(/^```json\s*/i, '').replace(/```\s*$/, '')
   let parsed: Record<string, unknown>
