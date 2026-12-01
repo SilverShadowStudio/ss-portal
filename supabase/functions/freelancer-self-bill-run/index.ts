@@ -279,8 +279,12 @@ function summaryEmailHtml(periodLabel: string, generated: Record<string, unknown
   const when = ranAt.toLocaleString("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit", day: "numeric", month: "long" }).replace(",", " on");
   return `<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<!-- Declares the email handles dark mode itself. Without it Apple Mail (dark
+     appearance) "adapts" it by inverting — turning this dark design white. -->
+<meta name="color-scheme" content="light dark">
+<meta name="supported-color-schemes" content="light dark">
 <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;500&display=swap" rel="stylesheet">
-<style>a{text-decoration:none}</style>
+<style>:root{color-scheme:light dark;supported-color-schemes:light dark}a{text-decoration:none}</style>
 </head>
 <body style="margin:0;padding:0;background:#1b1b1b;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#1b1b1b" style="background:#1b1b1b;">
