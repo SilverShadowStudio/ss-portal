@@ -338,6 +338,32 @@ Deno.serve(async (req) => {
   const year = Number(body.period_year) || prev.getUTCFullYear();
   const month = Number(body.period_month) || (prev.getUTCMonth() + 1); // 1-12
   const doDry = body.dry_run === true;
+
+  // resend_summary: email the admin the summary of a run that already happened,
+  // rebuilt from the invoices on file — bills nothing, emails no freelancer.
+  if (body.resend_summary === true) {
+    const { data: bills } = await sb.from("self_bill_invoices")
+      .select("source_table, payee_name, payee_email, invoice_number, gross, dropbox_path, emailed_at")
+      .eq("period_year", year).eq("period_month", month).order("created_at");
+    const gen = (bills ?? []).map((r) => ({
+      source: r.source_table, name: r.payee_name, email: r.payee_email, invoiceNumber: r.invoice_number,
+      gross: Number(r.gross), dropbox_path: r.dropbox_path, emailed: !!r.emailed_at,
+    }));
+    const billed = new Set((bills ?? []).map((r) => `${r.source_table}|${String(r.payee_email || "").toLowerCase()}`));
+    const { data: snap } = await sb.from("payables_snapshot")
+      .select("source_table, payee_name, payee_email, invoice_total").eq("period_year", year).eq("period_month", month);
+    const skip: Record<string, unknown>[] = [];
+    for (const r of snap ?? []) {
+      const email = String(r.payee_email || "").toLowerCase();
+      if (Number(r.invoice_total) <= 0 || billed.has(`${r.source_table}|${email}`)) continue;
+      const { data: prof } = await sb.from("freelancer_profiles").select("country").ilike("email", email).maybeSingle();
+      skip.push({ source: r.source_table, name: r.payee_name, reason: !prof ? `no freelancer profile for ${email}` : !prof.country ? "profile missing country (VAT undecidable)" : "not billed yet" });
+    }
+    const periodLabel = `${MONTHS[month - 1]} ${year}`;
+    const ranAt = new Date(Math.max(...(bills ?? []).map((r) => Date.parse(String(r.emailed_at || "")) || 0), Date.UTC(year, month, 1, 1)));
+    const res = await sendEmail(ADMIN_EMAIL, `Self-bill run — ${periodLabel}: ${gen.length} billed, ${skip.length} waiting (copy)`, summaryEmailHtml(periodLabel, gen, skip, ranAt));
+    return json({ resent: res.ok, error: res.error, billed: gen.length, waiting: skip.length });
+  }
   // Catch-up (daily cron): picks up freelancers who onboarded after the monthly
   // run. Bills only work not already paid some other way, and only tells the
   // admin when it actually billed someone.
