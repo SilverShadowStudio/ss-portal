@@ -41,6 +41,21 @@ function formatAddress(b: Body): string {
   return `${flat}${s(b.houseNumber)} ${s(b.streetName)}, ${s(b.city)}, ${s(b.postcode)}, ${s(b.country)}`.trim();
 }
 
+// How they're paid: a UK account, a bank abroad (IBAN/SWIFT), or Paysend (the
+// card's last four digits only — the full number stays saved in Paysend).
+// deno-lint-ignore no-explicit-any
+function paymentColumns(body: any): Record<string, unknown> {
+  const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+  const method = ["uk_bank", "international_bank", "paysend"].includes(str(body?.paymentMethod)) ? str(body.paymentMethod) : "uk_bank";
+  const last4 = str(body?.paysendLast4).replace(/\D/g, "");
+  return {
+    payment_method: method,
+    iban: str(body?.iban) || null,
+    swift: str(body?.swift).toUpperCase() || null,
+    paysend_card_last4: method === "paysend" && /^\d{4}$/.test(last4) ? last4 : null,
+  };
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
 
@@ -99,6 +114,7 @@ Deno.serve(async (req) => {
       account_holder: s(body.accountHolder) || null,
       sort_code: s(body.sortCode) || null,
       account_number: s(body.accountNumber) || null,
+      ...paymentColumns(body),
       onboarding_confirmed: true,
     } as Record<string, unknown>)
     .eq("user_id", user.id);

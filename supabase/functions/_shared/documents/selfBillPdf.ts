@@ -65,6 +65,7 @@ export interface SelfBillFreelancer {
   bank_name?: string | null; account_holder?: string | null;
   sort_code?: string | null; account_number?: string | null;
   iban?: string | null; swift?: string | null;
+  payment_method?: string | null; paysend_card_last4?: string | null;
 }
 export interface SelfBillInput {
   invoice_number: string;
@@ -214,7 +215,8 @@ export function generateSelfBillPdf(input: SelfBillInput): Uint8Array {
       micro("PAYMENT TO", LEFT, 75); micro("SELF-BILLING", 104, 75);
       const remit: [string, string][] = [
         ["Account name", f.account_holder || fullName],
-        ["Bank", f.bank_name || "—"],
+        ["Bank", f.payment_method === "paysend" ? "Paysend" : (f.bank_name || "—")],
+        ...(f.payment_method === "paysend" && f.paysend_card_last4 ? [["Card", `ending ${f.paysend_card_last4}`] as [string, string]] : []),
         ...(f.sort_code ? [["Sort code", f.sort_code] as [string, string]] : []),
         ...(f.account_number ? [["Account no.", f.account_number] as [string, string]] : []),
         ...(f.iban ? [["IBAN", f.iban] as [string, string]] : []),

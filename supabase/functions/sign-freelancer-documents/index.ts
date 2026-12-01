@@ -34,6 +34,10 @@ interface SignPayload {
   accountNumber: string
   sortCode: string
   accountHolder: string
+  paymentMethod?: string
+  iban?: string
+  swift?: string
+  paysendLast4?: string
   signature_image_base64?: string
 }
 
@@ -375,6 +379,13 @@ Deno.serve(async (req) => {
         postcode: p.postcode || null, country: p.country || null,
         address, bank_name: p.bankName || null, account_number: p.accountNumber || null,
         sort_code: p.sortCode || null, account_holder: p.accountHolder || null,
+        // How they're paid (UK bank / bank abroad / Paysend). Paysend keeps the
+        // card's last four digits only — the full number stays in Paysend.
+        payment_method: ['uk_bank', 'international_bank', 'paysend'].includes(p.paymentMethod ?? '') ? p.paymentMethod : 'uk_bank',
+        iban: p.iban?.trim() || null,
+        swift: p.swift?.trim().toUpperCase() || null,
+        paysend_card_last4: p.paymentMethod === 'paysend' && /^\d{4}$/.test((p.paysendLast4 ?? '').replace(/\D/g, ''))
+          ? (p.paysendLast4 ?? '').replace(/\D/g, '') : null,
         updated_at: now.toISOString(),
       }, { onConflict: 'user_id' })
       .select('id')

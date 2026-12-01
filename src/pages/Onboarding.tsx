@@ -50,6 +50,46 @@ interface FormData {
   city: string; postcode: string; country: string;
   rateAmount: string; rateCurrency: string; ratePeriod: string;
   bankName: string; accountHolder: string; sortCode: string; accountNumber: string;
+  paymentMethod: string; iban: string; swift: string; paysendLast4: string;
+}
+
+// How the freelancer is paid. A UK account, any other bank (IBAN/SWIFT), or
+// Paysend — where the card is already saved as a recipient, so only its last
+// four digits are kept here to recognise it.
+type PaymentMethod = "uk_bank" | "international_bank" | "paysend";
+const PAYMENT_METHODS: { value: PaymentMethod; label: string }[] = [
+  { value: "uk_bank", label: "UK bank account" },
+  { value: "international_bank", label: "Bank outside the UK" },
+  { value: "paysend", label: "Paysend" },
+];
+const PAYMENT_FIELDS: Record<PaymentMethod, (keyof FormData)[]> = {
+  uk_bank: ["bankName", "accountHolder", "sortCode", "accountNumber"],
+  international_bank: ["bankName", "accountHolder", "iban", "swift"],
+  paysend: ["accountHolder", "paysendLast4"],
+};
+const BANK_FIELDS: (keyof FormData)[] = ["bankName", "accountHolder", "sortCode", "accountNumber", "iban", "swift", "paysendLast4"];
+function methodOf(form: FormData): PaymentMethod {
+  if (form.paymentMethod === "uk_bank" || form.paymentMethod === "international_bank" || form.paymentMethod === "paysend") return form.paymentMethod;
+  return form.country && form.country !== "United Kingdom" ? "international_bank" : "uk_bank";
+}
+function requiredFor(form: FormData): (keyof FormData)[] {
+  return [...REQUIRED_FIELDS.filter((f) => !BANK_FIELDS.includes(f)), ...PAYMENT_FIELDS[methodOf(form)]];
+}
+function paymentLabel(form: FormData, field: keyof FormData): string {
+  if (field === "accountHolder" && methodOf(form) === "paysend") return "Name on card";
+  return FIELD_LABELS[field];
+}
+/** The payment fields for the backend: only the chosen method's, the rest cleared. */
+function paymentPayload(form: FormData) {
+  const m = methodOf(form);
+  const keep = (f: keyof FormData) => (PAYMENT_FIELDS[m].includes(f) ? form[f].trim() : "");
+  return {
+    paymentMethod: m,
+    bankName: keep("bankName"), accountHolder: keep("accountHolder"),
+    sortCode: keep("sortCode"), accountNumber: keep("accountNumber"),
+    iban: keep("iban").replace(/\s+/g, " "), swift: keep("swift").toUpperCase(),
+    paysendLast4: keep("paysendLast4"),
+  };
 }
 
 type Touched = Partial<Record<keyof FormData, boolean>>;
@@ -68,6 +108,8 @@ const FIELD_LABELS: Record<keyof FormData, string> = {
   rateAmount: "Rate amount", rateCurrency: "Currency", ratePeriod: "Period",
   bankName: "Bank name", accountHolder: "Account holder name",
   sortCode: "Sort code", accountNumber: "Account number",
+  paymentMethod: "Paid by", iban: "IBAN or account number", swift: "SWIFT / BIC",
+  paysendLast4: "Card — last 4 digits",
 };
 
 // ── Address builder ────────────────────────────────────────────────────────────
@@ -294,6 +336,7 @@ export default function Onboarding() {
       flatNumber: "", houseNumber: "", streetName: "", city: "", postcode: "", country: "",
       rateAmount: "10", rateCurrency: "USD", ratePeriod: "hour",
       bankName: "", accountHolder: "", sortCode: "", accountNumber: "",
+      paymentMethod: "", iban: "", swift: "", paysendLast4: "",
     };
     try {
       const raw = localStorage.getItem(DRAFT_KEY);
@@ -318,7 +361,7 @@ export default function Onboarding() {
     (async () => {
       const [{ data: memberData }, { data: profileData }] = await Promise.all([
         supabase.from("account_members").select("accounts(team_role, employment_type, position)").eq("user_id", user.id).maybeSingle(),
-        supabase.from("freelancer_profiles").select("first_name, last_name, email, role, onboarding_confirmed, flat_number, house_number, street_name, city, postcode, country, bank_name, account_holder, sort_code, account_number, day_rate, rate_currency, rate_period").eq("user_id", user.id).maybeSingle(),
+        supabase.from("freelancer_profiles").select("first_name, last_name, email, role, onboarding_confirmed, flat_number, house_number, street_name, city, postcode, country, bank_name, account_holder, sort_code, account_number, payment_method, iban, swift, paysend_card_last4, day_rate, rate_currency, rate_period").eq("user_id", user.id).maybeSingle(),
       ]);
       const acct = (memberData as { accounts?: { team_role?: string | null; employment_type?: string | null; position?: string | null } } | null)?.accounts;
       const preset = acct?.team_role || acct?.position || null;
@@ -344,6 +387,10 @@ export default function Onboarding() {
           accountHolder: p.account_holder ?? f.accountHolder,
           sortCode: p.sort_code ?? f.sortCode,
           accountNumber: p.account_number ?? f.accountNumber,
+          paymentMethod: p.payment_method ?? f.paymentMethod,
+          iban: p.iban ?? f.iban,
+          swift: p.swift ?? f.swift,
+          paysendLast4: p.paysend_card_last4 ?? f.paysendLast4,
           rateAmount: p.day_rate != null ? String(p.day_rate) : f.rateAmount,
           rateCurrency: p.rate_currency ?? f.rateCurrency,
           ratePeriod: p.rate_period ?? f.ratePeriod,
@@ -353,7 +400,7 @@ export default function Onboarding() {
   }, [user]);
 
   const showError = (field: keyof FormData) =>
-    !!touched[field] && REQUIRED_FIELDS.includes(field) && !form[field].trim();
+    !!touched[field] && requiredFor(form).includes(field) && !form[field].trim();
 
   const handleBlur   = (field: keyof FormData) => setTouched((p) => ({ ...p, [field]: true }));
   const handleChange = (field: keyof FormData, value: string) => setForm((p) => ({ ...p, [field]: value }));
@@ -394,13 +441,18 @@ export default function Onboarding() {
   const selectClass = (field: keyof FormData) => `${FIELD_BASE} appearance-none cursor-pointer ${borderFor(field)}`;
 
   function handleNext() {
-    const allTouched = REQUIRED_FIELDS.reduce((a, f) => ({ ...a, [f]: true }), {} as Touched);
+    const required = requiredFor(form);
+    const allTouched = required.reduce((a, f) => ({ ...a, [f]: true }), {} as Touched);
     setTouched(allTouched);
-    const missing = REQUIRED_FIELDS.filter((f) => !form[f].trim());
+    const missing = required.filter((f) => !form[f].trim());
     if (missing.length > 0) {
       toast({ title: "Please complete all required fields", variant: "destructive" });
       const el = document.querySelector(`[data-field="${missing[0]}"]`) as HTMLElement | null;
       el?.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
+    if (methodOf(form) === "paysend" && !/^\d{4}$/.test(form.paysendLast4.trim())) {
+      toast({ title: "Enter the last 4 digits of your card", variant: "destructive" });
       return;
     }
     const rateNum = parseFloat(form.rateAmount.replace(/[^0-9.]/g, ""));
@@ -410,7 +462,7 @@ export default function Onboarding() {
 
   // Pre-signed members: proofread → confirm (no signature), then enter the portal.
   async function handleConfirm() {
-    const required = REQUIRED_FIELDS.filter((f) => !(isEmployee && f === "rateAmount"));
+    const required = requiredFor(form).filter((f) => !(isEmployee && f === "rateAmount"));
     const allTouched = required.reduce((a, f) => ({ ...a, [f]: true }), {} as Touched);
     setTouched(allTouched);
     const missing = required.filter((f) => !form[f].trim());
@@ -418,6 +470,10 @@ export default function Onboarding() {
       toast({ title: "Please complete all required fields", variant: "destructive" });
       const el = document.querySelector(`[data-field="${missing[0]}"]`) as HTMLElement | null;
       el?.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
+    if (methodOf(form) === "paysend" && !/^\d{4}$/.test(form.paysendLast4.trim())) {
+      toast({ title: "Enter the last 4 digits of your card", variant: "destructive" });
       return;
     }
     const rateNum = parseFloat(form.rateAmount.replace(/[^0-9.]/g, ""));
@@ -437,10 +493,7 @@ export default function Onboarding() {
           city:          form.city.trim(),
           postcode:      form.postcode.trim(),
           country:       form.country.trim(),
-          bankName:      form.bankName.trim(),
-          accountHolder: form.accountHolder.trim(),
-          sortCode:      form.sortCode.trim(),
-          accountNumber: form.accountNumber.trim(),
+          ...paymentPayload(form),
         },
       });
       if (error) throw error;
@@ -473,10 +526,7 @@ export default function Onboarding() {
           city:          form.city.trim(),
           postcode:      form.postcode.trim(),
           country:       form.country.trim(),
-          bankName:      form.bankName.trim(),
-          accountHolder: form.accountHolder.trim(),
-          sortCode:      form.sortCode.trim(),
-          accountNumber: form.accountNumber.trim(),
+          ...paymentPayload(form),
           signature_image_base64: sigDataUrl || undefined,
         },
       });
@@ -614,10 +664,47 @@ export default function Onboarding() {
           <section className="ssr-zone">
             <div className="mb-7 flex items-center gap-3 border-b border-white/[0.07] pb-3"><div className="h-px w-6 bg-gold-muted" /><span className="text-label">04 — Bank Details</span></div>
             <div className="space-y-7">
-              {(["bankName", "accountHolder", "sortCode", "accountNumber"] as const).map((field) => (
+              <div className="space-y-2.5">
+                <label className="text-[9px] uppercase tracking-[0.2em] text-white/40">How would you like to be paid? <span className="text-gold">*</span></label>
+                <div className="flex flex-wrap gap-2">
+                  {PAYMENT_METHODS.map((m) => {
+                    const active = methodOf(form) === m.value;
+                    return (
+                      <button
+                        key={m.value}
+                        type="button"
+                        onClick={() => handleChange("paymentMethod", m.value)}
+                        className={`rounded-sm px-3.5 py-2 text-[10px] uppercase tracking-[0.18em] transition-colors ${active ? "bg-[rgba(211,180,124,0.2)] text-[#ecd39c]" : "bg-white/[0.04] text-white/50 hover:text-white/80"}`}
+                      >
+                        {m.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                {methodOf(form) === "paysend" && (
+                  <p className="font-sans text-white/45" style={{ fontSize: 11, lineHeight: 1.6 }}>
+                    We'll keep paying you through Paysend, to the card you've already received payments on. For your security we only keep the last four digits here, so we can recognise it.
+                  </p>
+                )}
+                {methodOf(form) === "international_bank" && (
+                  <p className="font-sans text-white/45" style={{ fontSize: 11, lineHeight: 1.6 }}>
+                    Your bank's details for international transfers. The IBAN, or your account number if your country doesn't use IBANs.
+                  </p>
+                )}
+              </div>
+              {PAYMENT_FIELDS[methodOf(form)].map((field) => (
                 <div key={field} className="space-y-1.5" data-field={field}>
-                  <label className="text-[9px] uppercase tracking-[0.2em] text-white/40">{FIELD_LABELS[field]} <span className="text-gold">*</span></label>
-                  <input type="text" value={form[field]} onChange={(e) => handleChange(field, e.target.value)} onBlur={() => handleBlur(field)} className={inputClass(field)} />
+                  <label className="text-[9px] uppercase tracking-[0.2em] text-white/40">{paymentLabel(form, field)} <span className="text-gold">*</span></label>
+                  <input
+                    type="text"
+                    value={form[field]}
+                    onChange={(e) => handleChange(field, field === "paysendLast4" ? e.target.value.replace(/\D/g, "").slice(0, 4) : e.target.value)}
+                    onBlur={() => handleBlur(field)}
+                    inputMode={field === "paysendLast4" ? "numeric" : undefined}
+                    maxLength={field === "paysendLast4" ? 4 : undefined}
+                    placeholder={field === "paysendLast4" ? "1234" : undefined}
+                    className={inputClass(field)}
+                  />
                   {showError(field) && <p className="font-sans text-destructive" style={{ fontSize: 10 }}>Required</p>}
                 </div>
               ))}
