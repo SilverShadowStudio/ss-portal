@@ -227,6 +227,10 @@ Deno.serve(async (req) => {
   const year = Number(body.period_year) || prev.getUTCFullYear();
   const month = Number(body.period_month) || (prev.getUTCMonth() + 1); // 1-12
   const doDry = body.dry_run === true;
+  // Catch-up (daily cron): picks up freelancers who onboarded after the monthly
+  // run. Bills only work not already paid some other way, and only tells the
+  // admin when it actually billed someone.
+  const catchUp = body.catch_up === true;
   // Real runs email each freelancer their self-bill unless explicitly disabled.
   const doEmail = !doDry && body.email !== false;
   let emailed = 0;
@@ -257,12 +261,13 @@ Deno.serve(async (req) => {
 
   for (const source of Object.keys(SOURCES)) {
     const { data: rows } = await sb.from("payables_snapshot")
-      .select("airtable_record_id, payee_name, payee_email, invoice_total, vat_registered")
+      .select("airtable_record_id, payee_name, payee_email, invoice_total, amount_paid, paid_status, vat_registered")
       .eq("source_table", source).eq("period_year", year).eq("period_month", month);
     for (const row of rows ?? []) {
       const email = (row.payee_email || "").toLowerCase();
       const name = row.payee_name || email || "unknown";
       if (Number(row.invoice_total) <= 0) { skipped.push({ source, name, reason: "zero total" }); continue; }
+      if (catchUp && (row.paid_status === "paid" || Number(row.amount_paid) > 0)) { skipped.push({ source, name, reason: "already paid" }); continue; }
       // `ignore_existing` is dry-run only: it lets an already-issued month be
       // re-rendered for preview. A real run always respects the skip, so an
       // invoice can never be issued twice.
@@ -363,8 +368,9 @@ Deno.serve(async (req) => {
     }
   }
 
-  // Summary to the studio admin on every real run (even if nothing was billed).
-  if (!doDry) {
+  // Summary to the studio admin on every real run (even if nothing was billed);
+  // a catch-up run stays silent unless it billed someone.
+  if (!doDry && (!catchUp || generated.length > 0)) {
     const periodLabel = `${MONTHS[month - 1]} ${year}`;
     await sendEmail(ADMIN_EMAIL, `Self-bill run — ${periodLabel}: ${generated.length} billed, ${skipped.length} skipped`, summaryEmailHtml(periodLabel, generated, skipped))
       .catch(() => {});
