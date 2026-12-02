@@ -28,6 +28,31 @@ from each other.
 
 ---
 
+# Session — 13 October 2026 (fc1 — Document Inbox, UNI code, Supabase plan) · recorded 2 Dec 2026
+
+Entry written retrospectively, on 2 Dec, so the chat could be deleted. The closing routine was not run on 13 Oct.
+
+## Completed
+- `94efc75` Document Inbox (now the Dropzone): a drop zone that reads any document, classifies it, renames it to the studio
+  convention and files it to Dropbox. It lives in `parse-document?action=inbox` (`inbox.ts`) because the project was at its
+  100 edge-function ceiling. New table `document_inbox` (additive). Never writes to `/00_Production`.
+- Rose Uniacke's `accounts.client_code` changed from `RUS` to `UNI` (one row; her existing UNI-021 / UNI-022 were already UNI).
+
+## Open questions / watch (still open as of 2 Dec unless Fred has acted outside the repo)
+- **Supabase plan.** The org was on the Free plan: 100/100 edge functions, spend cap on, no card on file. Fair Use has been
+  enforced since 7 Oct 2026, so going over any quota means 402s portal-wide. Egress ran about 180 MB/day (5 GB/month limit),
+  but ss-portal itself makes only a few MB/day; the suspect is the **clairecolomb** project, which shares the org quota.
+  Decide: upgrade to Pro (~$25/mo, plus ~$10/mo compute for clairecolomb unless paused), or check per-project egress on the
+  Usage page ("All projects" dropdown). Once on Pro, move the inbox out of `parse-document` into its own function.
+- **Rose Uniacke quote numbering.** The portal will suggest `UNI-022` next (only UNI-021 is in `quotation_documents`), but
+  Dropbox already holds `SilverShadowStudio_Quotation_UNI028.pdf`. Offered: make her numbering start at `UNI-029`. Not done.
+- **Dropzone product decisions, never answered:** (1) keep the new `04_Studio-Records/REC001–004` tree for banking, tax,
+  company and correspondence, or rename it? (2) should a dropped supplier invoice also create its money-out entry? It
+  currently only files the document. (3) project briefs and drawings go to `00_To-Check` rather than Kieran's production
+  tree: confirm.
+
+---
+
 # Session — 5 August 2026, later (fc1 — Director grown up, a PA, onboarding rescued)
 
 Continuation of the same day. 58 commits, `be05d49`..`ce0454e`. Everything deployed and pushed.
