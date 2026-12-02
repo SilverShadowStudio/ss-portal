@@ -733,7 +733,7 @@ export function OverheadForm({
 }
 
 /** Tier 2's heading. Left-aligned, like every column title in the portal. */
-function ZoneTitle({ children }: { children: React.ReactNode }) {
+export function ZoneTitle({ children }: { children: React.ReactNode }) {
   return (
     <p className="mb-4 text-left text-[9px] uppercase tracking-[0.22em] text-foreground/42">
       {children}
@@ -741,7 +741,7 @@ function ZoneTitle({ children }: { children: React.ReactNode }) {
   );
 }
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+export function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div>
       <Label className="text-[9px] uppercase tracking-[0.28em] text-foreground/40">{label}</Label>
@@ -759,7 +759,7 @@ interface DatePickerButtonProps {
   clearable?: boolean;
 }
 
-function DatePickerButton({
+export function DatePickerButton({
   value,
   open,
   onOpenChange,

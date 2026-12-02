@@ -2,14 +2,14 @@ import { useEffect, useState } from "react";
 import {
   Dialog,
   DialogContent,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
+import { ZoneTitle, Field, DatePickerButton } from "@/components/admin/overheads/OverheadForm";
+import { formatCurrency } from "@/lib/finance";
 import {
   Select,
   SelectContent,
@@ -193,7 +193,36 @@ export function IncomeInvoiceReviewDialog({ open, onOpenChange, initial, sourceF
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [accounts, setAccounts] = useState<ClientAccount[]>([]);
+  const [invoiceDateOpen, setInvoiceDateOpen] = useState(false);
+  const [dueDateOpen, setDueDateOpen] = useState(false);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [previewMime, setPreviewMime] = useState("");
   const { toast } = useToast();
+
+  // The document itself, above the form: the dropped file, or — when editing —
+  // the stored original (income-invoices is admin-readable).
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    let objectUrl: string | null = null;
+    setPreviewUrl(null);
+    if (sourceFile) {
+      objectUrl = URL.createObjectURL(sourceFile);
+      setPreviewMime(sourceFile.type);
+      setPreviewUrl(objectUrl);
+    } else if (editId) {
+      (async () => {
+        const { data: files } = await supabase.storage.from("income-invoices").list("", { search: editId, limit: 10 });
+        const orig = files?.find((f) => f.name.startsWith(editId));
+        if (!orig || cancelled) return;
+        const { data } = await supabase.storage.from("income-invoices").createSignedUrl(orig.name, 600);
+        if (cancelled || !data?.signedUrl) return;
+        setPreviewMime(/\.(png|jpe?g)$/i.test(orig.name) ? "image/*" : "application/pdf");
+        setPreviewUrl(data.signedUrl);
+      })();
+    }
+    return () => { cancelled = true; if (objectUrl) URL.revokeObjectURL(objectUrl); };
+  }, [open, sourceFile, editId]);
 
   useEffect(() => { if (open) setForm(initial); }, [open, initial]);
 
@@ -335,122 +364,188 @@ export function IncomeInvoiceReviewDialog({ open, onOpenChange, initial, sourceF
     onOpenChange(false);
   }
 
+  const ccy = form.currency || "GBP";
+  const netN = num(form.net) ?? 0;
+  const vatN = num(form.vatAmount) ?? 0;
+  const grossN = num(form.gross);
+  const sumOff = grossN != null && (form.net !== "" || form.vatAmount !== "") && Math.abs(netN + vatN - grossN) > 0.009;
+  const isImage = /^image\//.test(previewMime);
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg rounded-sm border-divider bg-background">
-        <DialogHeader>
+      {/* Same page-as-modal as "Record an expense": panel → zone → tile. */}
+      <DialogContent className="ssr-panel--dialog max-w-[720px] max-h-[90vh] overflow-y-auto" hideClose>
+        <DialogHeader className="mb-5 block space-y-0 text-left">
           <p className="text-[9px] uppercase tracking-[0.28em] text-foreground/40">
-            Revenue · external invoice
+            {editId ? "Edit income invoice" : "New income invoice"}
             {queueLabel && <span className="ml-2 text-[#C9A96A]">· reviewing {queueLabel}</span>}
           </p>
-          <DialogTitle className="font-serif font-normal text-2xl">Income invoice</DialogTitle>
+          <DialogTitle className="mt-2 font-serif font-normal text-2xl">
+            {editId ? form.invoiceNumber || "Income invoice" : "Record an income invoice"}
+          </DialogTitle>
         </DialogHeader>
 
-        <div className="grid grid-cols-2 gap-4 py-2">
-          <div className="col-span-2 space-y-1.5">
-            <Label>Client</Label>
-            <Input value={form.clientName} onChange={(e) => set("clientName", e.target.value)} className="rounded-sm" />
+        {previewUrl && (
+          <div className="mb-4 overflow-hidden rounded-xl bg-black/25">
+            {isImage ? (
+              <img src={previewUrl} alt="Invoice" className="max-h-[38vh] w-full object-contain" />
+            ) : (
+              <iframe src={previewUrl} title="Invoice" className="h-[38vh] w-full" />
+            )}
           </div>
-          <div className="col-span-2 space-y-1.5">
-            <Label>Client account</Label>
-            <Select value={form.accountId || "none"} onValueChange={(v) => set("accountId", v === "none" ? "" : v)}>
-              <SelectTrigger className="rounded-sm"><SelectValue placeholder="Not linked" /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="none">Not linked</SelectItem>
-                {accounts.map((a) => (
-                  <SelectItem key={a.id} value={a.id}>
-                    {(a.company_name ?? "—")}{a.client_code ? ` · ${a.client_code}` : ""}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="col-span-2 flex items-center justify-between rounded-sm border border-divider px-3 py-2.5">
-            <div>
-              <p className="text-sm text-foreground">Visible to client</p>
-              <p className="text-xs text-foreground/50">
-                {!form.accountId
-                  ? "Link a client account to show it in their portal."
-                  : form.clientVisible
-                    ? "Shown in the client's portal. No email or notification is sent."
-                    : "Hidden — admins only."}
-              </p>
+        )}
+
+        <div>
+          {/* ── Zone 1 ─────────────────────────────────────────────────── */}
+          <div className="ssr-zone">
+            <ZoneTitle>Who it's for</ZoneTitle>
+            <div className="grid grid-cols-2 gap-x-6 gap-y-4">
+              <Field label="Client account">
+                <Select value={form.accountId || "none"} onValueChange={(v) => set("accountId", v === "none" ? "" : v)}>
+                  <SelectTrigger className="ssr-field"><SelectValue placeholder="Not linked" /></SelectTrigger>
+                  <SelectContent className="z-[200]">
+                    <SelectItem value="none">Not linked</SelectItem>
+                    {accounts.map((a) => (
+                      <SelectItem key={a.id} value={a.id}>
+                        {(a.company_name ?? "—")}{a.client_code ? ` · ${a.client_code}` : ""}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+              <Field label="Name on the invoice">
+                <Input value={form.clientName} onChange={(e) => set("clientName", e.target.value)} className="ssr-field" />
+              </Field>
             </div>
-            <Switch checked={form.clientVisible} onCheckedChange={(v) => set("clientVisible", v)} disabled={!form.accountId} />
+
+            <div className="mt-4 border-t border-white/[0.07] pt-4">
+              <div className="flex items-center gap-3">
+                <Switch
+                  id="client-visible"
+                  checked={!!form.accountId && form.clientVisible}
+                  onCheckedChange={(v) => set("clientVisible", v)}
+                  disabled={!form.accountId}
+                />
+                <Label htmlFor="client-visible" className="cursor-pointer text-[13px]">
+                  Visible to client
+                </Label>
+                <span className="ml-auto text-[11px] text-foreground/33">
+                  {!form.accountId
+                    ? "Link an account to show it in their portal"
+                    : form.clientVisible
+                      ? "In their portal · no email or notification is sent"
+                      : "Hidden · admins only"}
+                </span>
+              </div>
+            </div>
           </div>
-          <div className="space-y-1.5">
-            <Label>Invoice number</Label>
-            <Input value={form.invoiceNumber} onChange={(e) => set("invoiceNumber", e.target.value)} className="rounded-sm" />
+
+          {/* ── Zone 2 ─────────────────────────────────────────────────── */}
+          <div className="ssr-zone">
+            <ZoneTitle>The money</ZoneTitle>
+            <div className="grid grid-cols-4 gap-x-6 gap-y-4">
+              <Field label="Currency">
+                <Select value={form.currency} onValueChange={(v) => set("currency", v)}>
+                  <SelectTrigger className="ssr-field"><SelectValue /></SelectTrigger>
+                  <SelectContent className="z-[200]">
+                    <SelectItem value="GBP">GBP — £</SelectItem>
+                    <SelectItem value="EUR">EUR — €</SelectItem>
+                    <SelectItem value="USD">USD — $</SelectItem>
+                  </SelectContent>
+                </Select>
+              </Field>
+              <Field label="Net">
+                <Input inputMode="decimal" value={form.net} onChange={(e) => set("net", e.target.value)} className="ssr-field" />
+              </Field>
+              <Field label="VAT">
+                <Input inputMode="decimal" value={form.vatAmount} onChange={(e) => set("vatAmount", e.target.value)} className="ssr-field" />
+              </Field>
+              <Field label="Gross">
+                <Input inputMode="decimal" value={form.gross} onChange={(e) => set("gross", e.target.value)} className="ssr-field" />
+              </Field>
+            </div>
+
+            {/* Tier 3 — what THIS invoice bills (a deposit or balance, not the job total). */}
+            <div className="ssr-tile mt-5 flex items-baseline justify-between gap-4 px-5 py-4">
+              <div>
+                <span className="text-[9px] uppercase tracking-[0.28em] text-foreground/40">Amount due on this invoice</span>
+                <p className={`mt-1 text-[10.5px] ${sumOff ? "text-[#ecd39c]" : "text-foreground/34"}`}>
+                  {sumOff
+                    ? `Net ${formatCurrency(netN, ccy)} + VAT ${formatCurrency(vatN, ccy)} doesn't add up to the gross`
+                    : `Net ${formatCurrency(netN, ccy)} + VAT ${formatCurrency(vatN, ccy)}`}
+                </p>
+              </div>
+              <span className="font-serif text-2xl text-strong tabular-nums">
+                {grossN != null ? formatCurrency(grossN, ccy) : "—"}
+              </span>
+            </div>
           </div>
-          <div className="space-y-1.5">
-            <Label>Currency</Label>
-            <Select value={form.currency} onValueChange={(v) => set("currency", v)}>
-              <SelectTrigger className="rounded-sm"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="GBP">GBP</SelectItem>
-                <SelectItem value="EUR">EUR</SelectItem>
-                <SelectItem value="USD">USD</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="space-y-1.5">
-            <Label>Invoice date</Label>
-            <Input type="date" value={form.invoiceDate} onChange={(e) => set("invoiceDate", e.target.value)} className="rounded-sm" />
-          </div>
-          <div className="space-y-1.5">
-            <Label>Due date</Label>
-            <Input type="date" value={form.dueDate} onChange={(e) => set("dueDate", e.target.value)} className="rounded-sm" />
-          </div>
-          <div className="space-y-1.5">
-            <Label>Net</Label>
-            <Input inputMode="decimal" value={form.net} onChange={(e) => set("net", e.target.value)} className="rounded-sm" />
-          </div>
-          <div className="space-y-1.5">
-            <Label>VAT</Label>
-            <Input inputMode="decimal" value={form.vatAmount} onChange={(e) => set("vatAmount", e.target.value)} className="rounded-sm" />
-          </div>
-          <div className="space-y-1.5">
-            <Label>Gross</Label>
-            <Input inputMode="decimal" value={form.gross} onChange={(e) => set("gross", e.target.value)} className="rounded-sm" />
-          </div>
-          <div className="space-y-1.5">
-            <Label>Status</Label>
-            <Select value={form.paid} onValueChange={(v) => set("paid", v as FormState["paid"])}>
-              <SelectTrigger className="rounded-sm"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="paid">Paid</SelectItem>
-                <SelectItem value="unpaid">Unpaid</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="space-y-1.5">
-            <Label>Kind</Label>
-            <Select value={form.kind} onValueChange={(v) => set("kind", v as InvoiceKind)}>
-              <SelectTrigger className="rounded-sm"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="deposit">Deposit / downpayment</SelectItem>
-                <SelectItem value="balance">Balance</SelectItem>
-                <SelectItem value="standalone">Standalone (full)</SelectItem>
-              </SelectContent>
-            </Select>
+
+          {/* ── Zone 3 ─────────────────────────────────────────────────── */}
+          <div className="ssr-zone">
+            <ZoneTitle>The paperwork</ZoneTitle>
+            <div className="grid grid-cols-2 gap-x-6 gap-y-4">
+              <Field label="Invoice number">
+                <Input value={form.invoiceNumber} onChange={(e) => set("invoiceNumber", e.target.value)} className="ssr-field" />
+              </Field>
+              <Field label="Kind">
+                <Select value={form.kind} onValueChange={(v) => set("kind", v as InvoiceKind)}>
+                  <SelectTrigger className="ssr-field"><SelectValue /></SelectTrigger>
+                  <SelectContent className="z-[200]">
+                    <SelectItem value="deposit">Deposit / downpayment</SelectItem>
+                    <SelectItem value="balance">Balance</SelectItem>
+                    <SelectItem value="standalone">Standalone (full)</SelectItem>
+                  </SelectContent>
+                </Select>
+              </Field>
+              <Field label="Invoice date">
+                <DatePickerButton
+                  value={form.invoiceDate}
+                  open={invoiceDateOpen}
+                  onOpenChange={setInvoiceDateOpen}
+                  onSelect={(iso) => set("invoiceDate", iso)}
+                  placeholder="Pick a date"
+                />
+              </Field>
+              <Field label="Due date">
+                <DatePickerButton
+                  value={form.dueDate}
+                  open={dueDateOpen}
+                  onOpenChange={setDueDateOpen}
+                  onSelect={(iso) => set("dueDate", iso)}
+                  placeholder="—"
+                  clearable
+                />
+              </Field>
+              <Field label="Status">
+                <Select value={form.paid} onValueChange={(v) => set("paid", v as FormState["paid"])}>
+                  <SelectTrigger className="ssr-field"><SelectValue /></SelectTrigger>
+                  <SelectContent className="z-[200]">
+                    <SelectItem value="paid">Paid</SelectItem>
+                    <SelectItem value="unpaid">Unpaid</SelectItem>
+                  </SelectContent>
+                </Select>
+              </Field>
+            </div>
           </div>
         </div>
 
-        <DialogFooter className="sm:justify-between">
+        {/* Actions — text CTAs, as on "Record an expense" */}
+        <div className="mt-6 flex items-center justify-between gap-6">
           {editId ? (
             <button type="button" onClick={handleDelete} disabled={deleting || saving} className="text-sm text-destructive/80 hover:text-destructive transition-colors disabled:opacity-40">
               {deleting ? "Deleting…" : "Delete"}
             </button>
           ) : <span />}
-          <div className="flex items-center gap-4">
-            <button type="button" onClick={() => onOpenChange(false)} className="text-sm text-recessive hover:text-standard transition-colors">
+          <div className="flex items-center gap-6">
+            <button type="button" onClick={() => onOpenChange(false)} disabled={saving} className="text-sm text-recessive hover:text-standard transition-colors">
               Cancel
             </button>
-            <Button onClick={handleSave} disabled={saving} className="rounded-sm">
+            <button type="button" onClick={handleSave} disabled={saving} className="text-sm text-gold hover:underline underline-offset-4 disabled:opacity-50">
               {saving ? "Saving…" : editId ? "Save changes" : "Save income invoice"}
-            </Button>
+            </button>
           </div>
-        </DialogFooter>
+        </div>
       </DialogContent>
     </Dialog>
   );
