@@ -8,7 +8,7 @@ import { ClientLayout } from "@/components/ClientLayout";
 import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/contexts/AuthContext";
-import { formatCurrency, formatDate, downloadInvoicePdfFromBackend, PAID_GREEN } from "@/lib/invoiceUtils";
+import { formatCurrency, formatDate, downloadInvoicePdfFromBackend, PAID_GREEN, loadInvoiceTrailDocs, openInvoiceTrailDocument, TRAIL_DOC_LABEL, type InvoiceTrailDoc } from "@/lib/invoiceUtils";
 import { PAY_ONLINE_MAX_AMOUNT } from "@/lib/finance";
 import { AgreementViewer, type AgreementViewerData } from "@/components/agreements/AgreementViewer";
 import { QuotationViewer, type QuotationViewerData } from "@/components/quotations/QuotationViewer";
@@ -58,6 +58,7 @@ interface Invoice {
   type: string;
   /** Uploaded (type 'external') invoices: deposit | balance | standalone. */
   invoice_kind?: string | null;
+  paid_at?: string | null;
   revolut_checkout_url: string | null;
   account_id: string | null;
   project_id: string | null;
@@ -190,6 +191,7 @@ export default function Documents() {
   const [agreements, setAgreements] = useState<Agreement[]>([]);
   const [quotations, setQuotations] = useState<Quotation[]>([]);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
+  const [invoiceDocs, setInvoiceDocs] = useState<Record<string, InvoiceTrailDoc[]>>({});
   const [orders, setOrders] = useState<OrderSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
@@ -367,7 +369,7 @@ export default function Documents() {
         // direct URL. The visible vocabulary is "Outstanding" / "Paid".
         supabase
           .from("invoices")
-          .select("id, invoice_number, reference_number, amount, currency, status, due_date, issued_at, created_at, type, invoice_kind, revolut_checkout_url, account_id, project_id, subtotal, vat_rate, vat_amount, notes, bank_account, line_items")
+          .select("id, invoice_number, reference_number, amount, currency, status, due_date, issued_at, created_at, paid_at, type, invoice_kind, revolut_checkout_url, account_id, project_id, subtotal, vat_rate, vat_amount, notes, bank_account, line_items")
           .in("status", ["sent", "partially_paid", "paid"])
           .order("created_at", { ascending: false }),
         supabase
@@ -378,6 +380,8 @@ export default function Documents() {
       setAgreements(agrs || []);
       setQuotations((quots || []) as Quotation[]);
       setInvoices((invs || []) as Invoice[]);
+      // The trail: remittance advices etc. linked to these invoices (RLS-filtered).
+      loadInvoiceTrailDocs(((invs || []) as Invoice[]).map((i) => i.id)).then(setInvoiceDocs, () => {});
       setOrders(ords || []);
 
       // Resolve project names for quotation + invoice rows (project_id → name).
@@ -780,9 +784,11 @@ export default function Documents() {
                             style={{ fontSize: 9, letterSpacing: "0.24em", margin: "4px 0 0 0", paddingLeft: 0, fontStyle: isOverdue ? "italic" : "normal" }}
                           >
                             {(() => {
-                              const dateStr = inv.due_date
-                                ? `Due ${formatDate(inv.due_date)}`
-                                : formatDate(inv.issued_at || inv.created_at);
+                              const dateStr = inv.status === "paid" && inv.paid_at
+                                ? `Paid ${formatDate(inv.paid_at)}`
+                                : inv.due_date
+                                  ? `Due ${formatDate(inv.due_date)}`
+                                  : formatDate(inv.issued_at || inv.created_at);
                               const proj = inv.project_id ? projectNames[inv.project_id] : undefined;
                               return proj ? `${proj} · ${dateStr}` : dateStr;
                             })()}
@@ -808,6 +814,20 @@ export default function Documents() {
                           )}
                         </div>
                       </button>
+                      {/* The trail: the client's own remittance advice for this invoice. */}
+                      {(invoiceDocs[inv.id] ?? []).map((d) => (
+                        <button
+                          key={d.id}
+                          type="button"
+                          onClick={() => openInvoiceTrailDocument(d.id).catch(() =>
+                            toast({ title: "Couldn't open the document", variant: "destructive" }))}
+                          title={`${TRAIL_DOC_LABEL[d.kind] ?? "Document"}${d.document_date ? ` · ${formatDate(d.document_date)}` : ""}`}
+                          className="shrink-0 font-sans uppercase text-foreground/45 hover:text-gold transition-colors"
+                          style={{ fontSize: 9, letterSpacing: "0.16em" }}
+                        >
+                          {d.kind === "remittance_advice" ? "Remittance" : "Document"}
+                        </button>
+                      ))}
                       {canPay && (
                         <button
                           type="button"

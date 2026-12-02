@@ -53,6 +53,40 @@ Deno.serve(async (req) => {
     }
 
     const body = await req.json().catch(() => ({}));
+
+    // ── A document from the invoice trail (e.g. a remittance advice) ────────
+    // Read under the caller's RLS: invoice_documents is visible only with its
+    // invoice, so a client reaches only their own (and only when the invoice
+    // is visible to them). The file is signed with the service role because
+    // the income-invoices bucket is admin-only.
+    if (typeof body?.invoice_document_id === "string") {
+      const { data: doc } = await userClient
+        .from("invoice_documents")
+        .select("id, kind, document_date, storage_path")
+        .eq("id", body.invoice_document_id)
+        .maybeSingle();
+      if (!doc?.storage_path) {
+        return new Response(JSON.stringify({ error: "Document not found" }), {
+          status: 404,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+      const ext = doc.storage_path.includes(".") ? doc.storage_path.slice(doc.storage_path.lastIndexOf(".")) : ".pdf";
+      const docName = `${doc.kind === "remittance_advice" ? "Remittance-Advice" : "Document"}_${doc.document_date ?? ""}${ext}`;
+      const { data: view } = await admin.storage.from("income-invoices").createSignedUrl(doc.storage_path, 60);
+      const { data: dl } = await admin.storage.from("income-invoices").createSignedUrl(doc.storage_path, 60, { download: docName });
+      if (!view?.signedUrl || !dl?.signedUrl) {
+        return new Response(JSON.stringify({ error: "Could not sign the document" }), {
+          status: 500,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ url: view.signedUrl, downloadUrl: dl.signedUrl, fileName: docName }), {
+        status: 200,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
     const invoiceId = body?.invoice_id;
     if (!invoiceId || typeof invoiceId !== "string") {
       return new Response(JSON.stringify({ error: "invoice_id required" }), {

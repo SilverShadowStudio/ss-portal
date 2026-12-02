@@ -7,6 +7,7 @@ import { useToast } from "@/hooks/use-toast";
 import { PAY_ONLINE_MAX_AMOUNT } from "@/lib/finance";
 import {
   formatCurrency, formatDate, downloadInvoicePdfFromBackend, PAID_GREEN, type InvoiceLineItem,
+  loadInvoiceTrailDocs, openInvoiceTrailDocument, TRAIL_DOC_LABEL, type InvoiceTrailDoc,
 } from "@/lib/invoiceUtils";
 import { InvoiceViewer, type InvoiceViewerData } from "@/components/invoices/InvoiceViewer";
 
@@ -47,6 +48,7 @@ function statusConfig(status: string) {
 
 export default function Invoices() {
   const [rows, setRows] = useState<ClientInvoiceRow[]>([]);
+  const [trailDocs, setTrailDocs] = useState<Record<string, InvoiceTrailDoc[]>>({});
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState("all");
   const [paying, setPaying] = useState<string | null>(null);
@@ -72,6 +74,7 @@ export default function Invoices() {
       accountsMap = Object.fromEntries((accs || []).map((a: any) => [a.id, a.company_name]));
     }
     setRows((invs || []).map((i: any) => ({ ...i, account_company: i.account_id ? accountsMap[i.account_id] : null })));
+    loadInvoiceTrailDocs((invs || []).map((i: any) => i.id)).then(setTrailDocs, () => {});
     setLoading(false);
   }
 
@@ -231,6 +234,18 @@ export default function Invoices() {
                   className="shrink-0 flex items-center gap-3"
                   onClick={(e) => e.stopPropagation()}
                 >
+                  {(trailDocs[r.id] ?? []).map((d) => (
+                    <button
+                      key={d.id}
+                      onClick={() => openInvoiceTrailDocument(d.id).catch(() =>
+                        toast({ title: "Couldn't open the document", variant: "destructive" }))}
+                      title={`${TRAIL_DOC_LABEL[d.kind] ?? "Document"}${d.document_date ? ` · ${formatDate(d.document_date)}` : ""}`}
+                      className="font-sans uppercase text-foreground/45 hover:text-gold transition-colors"
+                      style={{ fontSize: 9, letterSpacing: "0.16em" }}
+                    >
+                      {d.kind === "remittance_advice" ? "Remittance" : "Document"}
+                    </button>
+                  ))}
                   {canPay && (
                     <button
                       onClick={() => payNow(r)}

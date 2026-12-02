@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
+import { ClientInvoiceTrail } from "@/components/admin/ClientInvoiceTrail";
 import { ArrowLeft, Save } from "lucide-react";
 import { BrandLoader } from "@/components/ui/BrandLoader";
 import { AdminLayout } from "@/components/AdminLayout";
@@ -381,6 +382,8 @@ export default function AdminClientProfile() {
               />
             </div>
           </section>
+
+          {accountId && <ClientInvoiceTrail accountId={accountId} />}
         </div>
       )}
       <ManualInviteModal

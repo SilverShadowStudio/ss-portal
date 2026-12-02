@@ -195,3 +195,37 @@ export async function downloadInvoicePdfFromBackend(invoiceId: string, prefer: "
 
 /** Paid invoices read "PAID" in this green everywhere (client + admin). */
 export const PAID_GREEN = "hsl(142 71% 45%)";
+
+/** A document from an invoice's trail (e.g. the client's remittance advice),
+ *  opened in a new tab. The tab is opened inside the click so Safari keeps it;
+ *  the signed link is filled in once download-invoice-pdf has checked access. */
+export async function openInvoiceTrailDocument(documentId: string) {
+  const tab = window.open("", "_blank");
+  if (tab) tab.opener = null;
+  const { data, error } = await supabase.functions.invoke("download-invoice-pdf", {
+    body: { invoice_document_id: documentId },
+  });
+  const url = data?.url || data?.downloadUrl;
+  if (error || !url) {
+    tab?.close();
+    throw error ?? new Error(data?.error || "Document not available");
+  }
+  if (tab) tab.location.href = url;
+  else window.open(url, "_blank", "noopener,noreferrer");
+}
+
+export interface InvoiceTrailDoc { id: string; invoice_id: string; kind: string; document_date: string | null }
+
+/** Trail documents for a set of invoices, grouped by invoice (RLS-filtered). */
+export async function loadInvoiceTrailDocs(invoiceIds: string[]): Promise<Record<string, InvoiceTrailDoc[]>> {
+  if (!invoiceIds.length) return {};
+  const { data } = await supabase.from("invoice_documents" as never)
+    .select("id, invoice_id, kind, document_date").in("invoice_id", invoiceIds)
+    .order("document_date", { ascending: true });
+  const out: Record<string, InvoiceTrailDoc[]> = {};
+  for (const d of (data ?? []) as InvoiceTrailDoc[]) (out[d.invoice_id] ??= []).push(d);
+  return out;
+}
+
+export const TRAIL_DOC_LABEL: Record<string, string> = { remittance_advice: "Remittance advice" };
+

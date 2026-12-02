@@ -695,6 +695,15 @@ async function fileOne(req: Request, sb: SB): Promise<Record<string, unknown>> {
     const plan = confident ? await planPath({ dbx, clients }, c, filename) : null
     const target = plan ? `${plan.folder}/${plan.stem}.${ext}` : `${TO_CHECK}/${toCheckStem(c, filename)}.${ext}`
     const path = dryRun ? target : await upload(dbx, target, bytes)
+    // A remittance advice joins the invoice trail, which clients see too — keep
+    // a portal copy (admin-only bucket; clients get a signed link after an RLS
+    // check). Written before the row is marked filed, because filing is what
+    // links it to its invoices. Best-effort: Dropbox stays the record.
+    if (!dryRun && plan && c.doc_type === 'remittance_advice') {
+      await sb.storage.from('income-invoices')
+        .upload(`remittances/${row.id}.${ext}`, bytes, { contentType: ext === 'pdf' ? 'application/pdf' : undefined, upsert: true })
+        .then(() => {}, () => {})
+    }
     return await finish({
       status: plan ? 'filed' : 'to_check', doc_type: c.doc_type, confidence: c.confidence, summary: c.summary,
       reasoning: (plan ? c.reasoning : `${c.reasoning} ${confident ? 'Missing a detail its filename needs' : 'Not confident enough to file it'} — parked in To-Check.`)
