@@ -8,7 +8,7 @@ import { ClientLayout } from "@/components/ClientLayout";
 import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/contexts/AuthContext";
-import { formatCurrency, formatDate } from "@/lib/invoiceUtils";
+import { formatCurrency, formatDate, downloadInvoicePdfFromBackend, PAID_GREEN } from "@/lib/invoiceUtils";
 import { PAY_ONLINE_MAX_AMOUNT } from "@/lib/finance";
 import { AgreementViewer, type AgreementViewerData } from "@/components/agreements/AgreementViewer";
 import { QuotationViewer, type QuotationViewerData } from "@/components/quotations/QuotationViewer";
@@ -56,6 +56,8 @@ interface Invoice {
   issued_at: string | null;
   created_at: string;
   type: string;
+  /** Uploaded (type 'external') invoices: deposit | balance | standalone. */
+  invoice_kind?: string | null;
   revolut_checkout_url: string | null;
   account_id: string | null;
   project_id: string | null;
@@ -117,11 +119,19 @@ function quotationStatusDisplay(status: string): { label: string; tone: "action"
   return null;
 }
 
-function invoiceStatusDisplay(status: string): { label: string; tone: "action" | "rest" } | null {
+function invoiceStatusDisplay(status: string): { label: string; tone: "action" | "rest" | "paid" } | null {
   if (status === "sent" || status === "partially_paid") {
     return { label: "Outstanding", tone: "action" };
   }
-  if (status === "paid") return { label: "Paid", tone: "rest" };
+  if (status === "paid") return { label: "Paid", tone: "paid" };
+  return null;
+}
+
+/** Deposit / Balance tag — portal invoices carry it in `type`, uploaded ones in `invoice_kind`. */
+function invoiceStageLabel(inv: { type: string; invoice_kind?: string | null }): string | null {
+  const stage = inv.type === "external" ? inv.invoice_kind : inv.type;
+  if (stage === "deposit") return "Deposit";
+  if (stage === "balance") return "Balance";
   return null;
 }
 
@@ -357,7 +367,7 @@ export default function Documents() {
         // direct URL. The visible vocabulary is "Outstanding" / "Paid".
         supabase
           .from("invoices")
-          .select("id, invoice_number, reference_number, amount, currency, status, due_date, issued_at, created_at, type, revolut_checkout_url, account_id, project_id, subtotal, vat_rate, vat_amount, notes, bank_account, line_items")
+          .select("id, invoice_number, reference_number, amount, currency, status, due_date, issued_at, created_at, type, invoice_kind, revolut_checkout_url, account_id, project_id, subtotal, vat_rate, vat_amount, notes, bank_account, line_items")
           .in("status", ["sent", "partially_paid", "paid"])
           .order("created_at", { ascending: false }),
         supabase
@@ -740,7 +750,15 @@ export default function Documents() {
                     <div key={inv.id} className="flex items-center gap-5 py-4 border-t border-border/30">
                       <button
                         type="button"
-                        onClick={() => { setSelectedInvoice(toInvoiceViewerData(inv)); setInvoiceOpen(true); }}
+                        onClick={() => {
+                          // Uploaded invoices open the original document the client received.
+                          if (inv.type === "external") {
+                            downloadInvoicePdfFromBackend(inv.id, "view").catch(() =>
+                              toast({ title: "Couldn't open the invoice", variant: "destructive" }));
+                            return;
+                          }
+                          setSelectedInvoice(toInvoiceViewerData(inv)); setInvoiceOpen(true);
+                        }}
                         className="group flex flex-1 items-center gap-5 min-w-0 text-left"
                       >
                         <div className="flex-1 min-w-0">
@@ -751,9 +769,9 @@ export default function Documents() {
                             >
                               {num}
                             </p>
-                            {inv.type !== "standalone" && (
+                            {invoiceStageLabel(inv) && (
                               <span className="font-sans uppercase text-foreground/35" style={{ fontSize: 8, letterSpacing: "0.16em" }}>
-                                {inv.type === "deposit" ? "Deposit" : "Balance"}
+                                {invoiceStageLabel(inv)}
                               </span>
                             )}
                           </div>
@@ -775,8 +793,8 @@ export default function Documents() {
                         </p>
                         <div className="shrink-0 flex flex-col items-end" style={{ minWidth: 96 }}>
                           <p
-                            className={`font-sans uppercase ${display.tone === "action" ? "text-gold" : "text-foreground/40"}`}
-                            style={{ fontSize: 9, letterSpacing: "0.24em" }}
+                            className={`font-sans uppercase ${display.tone === "action" ? "text-gold" : display.tone === "paid" ? "" : "text-foreground/40"}`}
+                            style={{ fontSize: 9, letterSpacing: "0.24em", ...(display.tone === "paid" ? { color: PAID_GREEN } : {}) }}
                           >
                             {display.label}
                           </p>

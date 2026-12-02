@@ -6,12 +6,13 @@ import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
 import { PAY_ONLINE_MAX_AMOUNT } from "@/lib/finance";
 import {
-  formatCurrency, formatDate, downloadInvoicePdfFromBackend, type InvoiceLineItem,
+  formatCurrency, formatDate, downloadInvoicePdfFromBackend, PAID_GREEN, type InvoiceLineItem,
 } from "@/lib/invoiceUtils";
 import { InvoiceViewer, type InvoiceViewerData } from "@/components/invoices/InvoiceViewer";
 
 interface ClientInvoiceRow {
   id: string;
+  type?: string | null;
   invoice_number: string | null;
   reference_number: string | null;
   amount: number;
@@ -32,7 +33,7 @@ interface ClientInvoiceRow {
 function statusConfig(status: string) {
   switch (status) {
     case "paid":
-      return { label: "Paid", color: "hsl(142 71% 45%)" };
+      return { label: "PAID", color: PAID_GREEN };
     case "sent":
       return { label: "Due", color: "hsl(var(--gold))" };
     case "overdue":
@@ -91,6 +92,12 @@ export default function Invoices() {
   }), [rows, statusFilter]);
 
   function viewInvoice(r: ClientInvoiceRow) {
+    // Uploaded invoices open the original document the client received.
+    if (r.type === "external") {
+      downloadInvoicePdfFromBackend(r.id, "view").catch(() =>
+        toast({ title: "Couldn't open the invoice", variant: "destructive" }));
+      return;
+    }
     const items: InvoiceLineItem[] = Array.isArray(r.line_items) ? r.line_items as any : [];
     setViewing({
       id: r.id,

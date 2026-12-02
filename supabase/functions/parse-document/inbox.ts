@@ -39,6 +39,8 @@
 //   agency_agreement    01_Agreements/AGR004_Suppliers/SUP002_Agency-Collaboration-Agreements/COL{NNN}_{Name}/
 //                       {Name}_Agreement-Agency-Collaboration_{date}_{SENT|SIGNED}
 //   contract_template   01_Agreements/AGR000_Templates/  SS-{Kind}
+//   remittance_advice   03_Invoices/INV001_Receivable/Invoices-Outgoing_{YYYY-MM}_{Month}/
+//                       {date}_REMITTANCE_{CLIENT}_{InvoiceNos}_{Amount}  — beside the invoices it pays
 //   bank_document       04_Studio-Records/REC001_Banking/{YYYY}/      {date}_{Kind}_{ISSUER}
 //   tax_document        04_Studio-Records/REC002_Tax-HMRC/{YYYY}/     {date}_{Kind}_{ISSUER}
 //   company_document    04_Studio-Records/REC003_Company/             {date}_{Kind}_{ISSUER}
@@ -75,7 +77,7 @@ const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'Ju
 const MONTH_ABBR = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
 const DOC_TYPES = [
-  'ar_invoice', 'ap_invoice', 'freelancer_invoice', 'quotation',
+  'ar_invoice', 'ap_invoice', 'freelancer_invoice', 'remittance_advice', 'quotation',
   'client_project_agreement', 'client_partnership_agreement',
   'employee_document', 'payslip', 'freelancer_document', 'intern_document',
   'supplier_agreement', 'agency_agreement', 'contract_template',
@@ -373,6 +375,7 @@ The studio's own name never appears as the counterparty. Direction matters: an i
 Document types:
 - ar_invoice: invoice issued by the studio to a client. counterparty_name = client. document_number = invoice number.
 - ap_invoice: supplier invoice, bill or receipt the studio pays (software, rent, food, accountant, hardware, travel). counterparty_name = supplier. description = what was bought in 2 to 5 words.
+- remittance_advice: a CLIENT's remittance advice / payment advice / proof of payment telling the studio it has paid one or more studio invoices. It lists the studio's invoice numbers but it is NOT an invoice — never classify it as ar_invoice. counterparty_name = the paying client. document_number = every studio invoice number it lists, comma-separated (e.g. "MAY008-B, MAY009-A"). gross_amount = the total paid. document_date = the payment / advice date.
 - freelancer_invoice: invoice from a freelancer to the studio. person = the freelancer. period = the month worked (YYYY-MM).
 - quotation: a studio quotation or fee proposal / programme to a client. document_number = quotation number (e.g. ZAN003, MAY001-RCN02). description = the PROJECT name exactly as the quote names it (e.g. Havenwood, Charles Street) — the project, not the client company; null if the quote names no project. signed = true only if the client has signed or accepted it.
 - client_project_agreement / client_partnership_agreement: services agreement with a client, per-project or partnership/subscription.
@@ -514,6 +517,15 @@ async function planPath(ctx: Ctx, c: Classification, original: string): Promise<
       return {
         folder: `${INVOICES}/INV001_Receivable/${monthFolder('Invoices-Outgoing', ym)}`,
         stem: [d, 'AR', clientToken(c.counterparty_name), numberToken(c.document_number), amountToken(c.gross_amount, c.currency)].join('_'),
+      }
+    case 'remittance_advice':
+      // Filed beside the invoices it settles, in the payment month's folder.
+      if (!ym || !c.counterparty_name) return null
+      return {
+        folder: `${INVOICES}/INV001_Receivable/${monthFolder('Invoices-Outgoing', ym)}`,
+        stem: [d, 'REMITTANCE', clientToken(c.counterparty_name),
+          (c.document_number ?? '').split(/[,;/&]+/).map((n) => numberToken(n.trim())).filter((n) => n && n !== 'NOINV').join('+') || 'NOREF',
+          amountToken(c.gross_amount, c.currency)].join('_'),
       }
     case 'ap_invoice':
       if (!ym || !c.counterparty_name) return null

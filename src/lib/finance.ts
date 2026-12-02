@@ -458,6 +458,8 @@ export interface MoneyInInvoice {
   project_id: string | null;
   user_id: string;
   dropbox_path?: string | null;
+  /** false = hidden from the client (RLS-enforced). */
+  client_visible?: boolean;
 }
 
 export interface ReverseChargeItem {

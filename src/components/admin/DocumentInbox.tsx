@@ -72,6 +72,7 @@ const DOC_TYPE_LABEL: Record<string, string> = {
   ar_invoice: "Client invoice",
   ap_invoice: "Supplier invoice",
   freelancer_invoice: "Freelancer invoice",
+  remittance_advice: "Remittance advice",
   quotation: "Quotation",
   client_project_agreement: "Project agreement",
   client_partnership_agreement: "Partnership agreement",

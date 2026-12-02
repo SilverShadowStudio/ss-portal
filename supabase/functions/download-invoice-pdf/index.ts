@@ -64,7 +64,7 @@ Deno.serve(async (req) => {
     const { data: invoice, error: invoiceError } = await userClient
       .from("invoices")
       .select(
-        "id, invoice_number, reference_number, amount, currency, status, due_date, issued_at, created_at, updated_at, paid_at, notes, line_items, subtotal, vat_rate, vat_amount, account_id, bank_account, stripe_checkout_url, revolut_order_id, revolut_checkout_url, project_id, quotation_id",
+        "id, invoice_number, reference_number, amount, currency, status, due_date, issued_at, created_at, updated_at, paid_at, notes, line_items, subtotal, vat_rate, vat_amount, account_id, bank_account, stripe_checkout_url, revolut_order_id, revolut_checkout_url, project_id, quotation_id, type",
       )
       .eq("id", invoiceId)
       .maybeSingle();
@@ -72,6 +72,39 @@ Deno.serve(async (req) => {
     if (invoiceError || !invoice) {
       return new Response(JSON.stringify({ error: "Invoice not found" }), {
         status: 404,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    // ── Uploaded income invoices: serve the ORIGINAL ─────────────────────────
+    // type 'external' rows were raised outside the portal and uploaded; the
+    // client must see the exact document they received, not a regenerated
+    // one. The row was read under the caller's RLS above (so a client only
+    // reaches here for an invoice their account can see, and client_visible
+    // is enforced); the file is signed with the service role because the
+    // income-invoices bucket is admin-only.
+    if ((invoice as any).type === "external") {
+      const { data: files } = await admin.storage
+        .from("income-invoices").list("", { search: invoice.id, limit: 100 });
+      const orig = files?.find((f) => f.name.startsWith(invoice.id));
+      if (!orig) {
+        return new Response(JSON.stringify({ error: "The original invoice file is not available" }), {
+          status: 404,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+      const ext = orig.name.includes(".") ? orig.name.slice(orig.name.lastIndexOf(".")) : ".pdf";
+      const origName = `SilverShadowStudio_Invoice_${(invoice.invoice_number || invoice.reference_number || "invoice").replace(/[^A-Za-z0-9-]/g, "")}${ext}`;
+      const { data: view } = await admin.storage.from("income-invoices").createSignedUrl(orig.name, 60);
+      const { data: dl } = await admin.storage.from("income-invoices").createSignedUrl(orig.name, 60, { download: origName });
+      if (!view?.signedUrl || !dl?.signedUrl) {
+        return new Response(JSON.stringify({ error: "Could not sign the original invoice" }), {
+          status: 500,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ url: view.signedUrl, downloadUrl: dl.signedUrl, fileName: origName }), {
+        status: 200,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }

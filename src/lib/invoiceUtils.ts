@@ -141,7 +141,9 @@ export async function fileInvoiceToDropbox(invoiceId: string): Promise<string> {
   return data.dropbox_path as string;
 }
 
-export async function downloadInvoicePdfFromBackend(invoiceId: string) {
+/** `prefer: "view"` opens the inline preview URL instead of the forced download
+ *  (used to show an uploaded invoice's original in a new tab). */
+export async function downloadInvoicePdfFromBackend(invoiceId: string, prefer: "download" | "view" = "download") {
   console.log("[invoice-download] opening diagnostic tab");
   const popup = window.open("", "_blank", "noopener,noreferrer");
 
@@ -167,7 +169,7 @@ export async function downloadInvoicePdfFromBackend(invoiceId: string) {
   }
 
   console.log("[invoice-download] route response received", data);
-  const openUrl = data?.downloadUrl || data?.url;
+  const openUrl = prefer === "view" ? (data?.url || data?.downloadUrl) : (data?.downloadUrl || data?.url);
   if (!openUrl) {
     console.error("[invoice-download] route returned no URL", data);
     popup?.close();
@@ -190,3 +192,6 @@ export async function downloadInvoicePdfFromBackend(invoiceId: string) {
     url: openUrl as string,
   };
 }
+
+/** Paid invoices read "PAID" in this green everywhere (client + admin). */
+export const PAID_GREEN = "hsl(142 71% 45%)";

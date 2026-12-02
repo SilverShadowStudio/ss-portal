@@ -42,6 +42,8 @@ const INVOICE_SCHEMA = `{
   "currency": "GBP" | "EUR" | "USD",
   "downpayment_percent": number | null,
   "downpayment_amount": number | null,
+  "amount_due": number | null,
+  "due_terms": "string" | null,
   "invoice_kind": "deposit" | "balance" | "standalone"
 }`
 
@@ -243,8 +245,18 @@ function systemPrompt(documentType: DocumentType, categories?: CategoryChoice[])
       `Field semantics:\n` +
       `- client_company / client_name = the CLIENT being billed (the recipient), NOT the studio ` +
       `(Silver Shadow Studio) which issued it.\n` +
-      `- net_total / vat_amount / gross_total = the amounts on THIS invoice. gross_total is the ` +
-      `headline amount due on this invoice.\n` +
+      `- net_total / vat_amount / gross_total = the totals as printed on the invoice (net, VAT, ` +
+      `total incl. VAT). On a deposit or balance invoice these are usually the WHOLE job's totals.\n` +
+      `- amount_due = the amount actually payable on THIS invoice, incl. VAT — the highlighted / ` +
+      `final figure the client must pay. On a deposit invoice it is the downpayment (e.g. "50% ` +
+      `downpayment £1,800.00" under a £3,600.00 total → 1800). On a balance invoice it is the ` +
+      `balance after deducting the deposit (e.g. "Less 50% downpayment −£1,020.00 … 50% balance ` +
+      `£1,020.00" under a £2,040.00 total → 1020). On a standalone invoice it equals gross_total.\n` +
+      `- due_terms = the due-date wording exactly as printed (e.g. "Due on receipt", "due within ` +
+      `14 days", "12 November 2026"), else null.\n` +
+      `- due_date = the payment due date as YYYY-MM-DD: an explicit date if printed; "due on ` +
+      `receipt" / "upon receipt" / "immediately" → the invoice_date; "within N days" / "Net N" → ` +
+      `invoice_date + N days. Null only if the invoice gives no due date or terms at all.\n` +
       `- invoice_kind = which stage of billing this invoice is. Decide from the document's own ` +
       `wording and structure, then the numbering:\n` +
       `    • "deposit" — an upfront / advance / down-payment invoice for PART of the project value ` +

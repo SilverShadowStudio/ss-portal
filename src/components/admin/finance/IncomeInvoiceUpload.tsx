@@ -9,6 +9,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import {
   Select,
   SelectContent,
@@ -46,6 +47,10 @@ export interface FormState {
   paid: "paid" | "unpaid";
   kind: InvoiceKind;
   lineItems: unknown;
+  /** Linked client account ("" = not linked). */
+  accountId: string;
+  /** Shown in the linked client's portal. Enforced by RLS (invoices.client_visible). */
+  clientVisible: boolean;
 }
 
 export const EMPTY_INCOME_FORM: FormState = {
@@ -60,6 +65,8 @@ export const EMPTY_INCOME_FORM: FormState = {
   paid: "paid",
   kind: "standalone",
   lineItems: null,
+  accountId: "",
+  clientVisible: true,
 };
 
 function num(v: unknown): number | undefined {
@@ -92,17 +99,44 @@ function invoiceKind(v: unknown, invoiceNumber: string): InvoiceKind {
   return "standalone";
 }
 
-/** Map parse-document's INVOICE_SCHEMA output to the review form. */
+/** Due date from the printed terms when the parser gave no date:
+ *  "Due on receipt" → the invoice date; "within 14 days" / "Net 14" → +14 days. */
+function dueFromTerms(terms: string, invoiceDate: string): string {
+  if (!invoiceDate) return "";
+  const t = terms.toLowerCase();
+  if (/receipt|immediate/.test(t)) return invoiceDate;
+  const days = t.match(/(?:within|net)\s*(\d{1,3})\s*(?:days?)?/)?.[1];
+  if (!days) return "";
+  const d = new Date(`${invoiceDate}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + Number(days));
+  return d.toISOString().slice(0, 10);
+}
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/** Map parse-document's INVOICE_SCHEMA output to the review form.
+ *  The form records what THIS invoice bills: on a deposit / balance invoice the
+ *  printed totals are the whole job, so the amount due (e.g. the 50%
+ *  downpayment) replaces them, with net and VAT apportioned at the invoice's
+ *  own ratio — that is the figure the bank payment will match. */
 export function mapInvoiceToForm(data: Record<string, unknown>): FormState {
-  const net = num(data.net_total);
-  const vat = num(data.vat_amount);
-  const gross = num(data.gross_total);
+  let net = num(data.net_total);
+  let vat = num(data.vat_amount);
+  let gross = num(data.gross_total);
+  const due = num(data.amount_due);
+  if (due != null && due > 0 && gross != null && gross > 0 && Math.abs(due - gross) > 0.009) {
+    const ratio = net != null ? net / gross : 1 / (1 + (num(data.vat_rate) ?? 20) / 100);
+    net = round2(due * ratio);
+    vat = round2(due - net);
+    gross = due;
+  }
   const invoiceNumber = str(data.invoice_number);
+  const invoiceDate = isoDate(data.invoice_date);
   return {
     clientName: str(data.client_company) || str(data.client_name),
     invoiceNumber,
-    invoiceDate: isoDate(data.invoice_date),
-    dueDate: isoDate(data.due_date),
+    invoiceDate,
+    dueDate: isoDate(data.due_date) || dueFromTerms(str(data.due_terms), invoiceDate),
     net: net != null ? String(net) : "",
     vatAmount: vat != null ? String(vat) : "",
     gross: gross != null ? String(gross) : "",
@@ -110,7 +144,33 @@ export function mapInvoiceToForm(data: Record<string, unknown>): FormState {
     paid: "paid",
     kind: invoiceKind(data.invoice_kind, invoiceNumber),
     lineItems: data.line_items ?? null,
+    accountId: "",
+    clientVisible: true,
   };
+}
+
+interface ClientAccount { id: string; company_name: string | null; client_code: string | null }
+
+const LEGAL_FORM = /\b(limited|ltd|plc|llc|inc|sarl|sas|sa|gmbh|studios?|designs?)\b\.?/gi;
+function normCompany(s: string | null | undefined): string {
+  return (s ?? "").toLowerCase().replace(LEGAL_FORM, " ").replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+/** Suggest the client account for an uploaded invoice: the invoice-number
+ *  prefix against client_code first (MAY009-A → MAY), then the company name.
+ *  Returns "" unless exactly one account matches. */
+export function suggestAccountId(accounts: ClientAccount[], invoiceNumber: string, clientName: string): string {
+  const prefix = invoiceNumber.trim().match(/^([A-Za-z]{2,4})\s*-?\d/)?.[1]?.toUpperCase();
+  if (prefix) {
+    const byCode = accounts.filter((a) => (a.client_code ?? "").toUpperCase() === prefix);
+    if (byCode.length === 1) return byCode[0].id;
+  }
+  const name = normCompany(clientName);
+  if (name) {
+    const byName = accounts.filter((a) => normCompany(a.company_name) === name);
+    if (byName.length === 1) return byName[0].id;
+  }
+  return "";
 }
 
 interface ReviewProps {
@@ -132,9 +192,26 @@ export function IncomeInvoiceReviewDialog({ open, onOpenChange, initial, sourceF
   const [form, setForm] = useState<FormState>(initial);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [accounts, setAccounts] = useState<ClientAccount[]>([]);
   const { toast } = useToast();
 
   useEffect(() => { if (open) setForm(initial); }, [open, initial]);
+
+  // Client accounts for the link picker (team accounts excluded).
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    supabase.from("accounts").select("id, company_name, client_code")
+      .neq("account_type", "team").is("archived_at", null).order("company_name")
+      .then(({ data }) => { if (!cancelled) setAccounts((data ?? []) as ClientAccount[]); });
+    return () => { cancelled = true; };
+  }, [open]);
+
+  // New invoices: pre-select the matching account once accounts have loaded.
+  useEffect(() => {
+    if (!open || editId || !accounts.length) return;
+    setForm((f) => f.accountId ? f : { ...f, accountId: suggestAccountId(accounts, f.invoiceNumber, f.clientName) });
+  }, [open, editId, accounts, initial]);
 
   function set<K extends keyof FormState>(key: K, value: FormState[K]) {
     setForm((f) => ({ ...f, [key]: value }));
@@ -165,6 +242,8 @@ export function IncomeInvoiceReviewDialog({ open, onOpenChange, initial, sourceF
         currency: form.currency || "GBP",
         notes: form.clientName || null,
         invoice_kind: form.kind,
+        account_id: form.accountId || null,
+        client_visible: form.clientVisible,
       } as never).eq("id", editId);
       setSaving(false);
       if (error) { toast({ title: "Couldn't update the invoice", description: friendlyDbError(error.message), variant: "destructive" }); return; }
@@ -210,6 +289,8 @@ export function IncomeInvoiceReviewDialog({ open, onOpenChange, initial, sourceF
       notes: form.clientName || null,
       invoice_kind: form.kind,
       line_items: form.lineItems ?? null,
+      account_id: form.accountId || null,
+      client_visible: form.clientVisible,
     } as never).select("id").single();
     if (error || !inserted) {
       setSaving(false);
@@ -269,6 +350,33 @@ export function IncomeInvoiceReviewDialog({ open, onOpenChange, initial, sourceF
           <div className="col-span-2 space-y-1.5">
             <Label>Client</Label>
             <Input value={form.clientName} onChange={(e) => set("clientName", e.target.value)} className="rounded-sm" />
+          </div>
+          <div className="col-span-2 space-y-1.5">
+            <Label>Client account</Label>
+            <Select value={form.accountId || "none"} onValueChange={(v) => set("accountId", v === "none" ? "" : v)}>
+              <SelectTrigger className="rounded-sm"><SelectValue placeholder="Not linked" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="none">Not linked</SelectItem>
+                {accounts.map((a) => (
+                  <SelectItem key={a.id} value={a.id}>
+                    {(a.company_name ?? "—")}{a.client_code ? ` · ${a.client_code}` : ""}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="col-span-2 flex items-center justify-between rounded-sm border border-divider px-3 py-2.5">
+            <div>
+              <p className="text-sm text-foreground">Visible to client</p>
+              <p className="text-xs text-foreground/50">
+                {!form.accountId
+                  ? "Link a client account to show it in their portal."
+                  : form.clientVisible
+                    ? "Shown in the client's portal. No email or notification is sent."
+                    : "Hidden — admins only."}
+              </p>
+            </div>
+            <Switch checked={form.clientVisible} onCheckedChange={(v) => set("clientVisible", v)} disabled={!form.accountId} />
           </div>
           <div className="space-y-1.5">
             <Label>Invoice number</Label>

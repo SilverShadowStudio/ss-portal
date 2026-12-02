@@ -736,6 +736,8 @@ export default function AdminPnL() {
           paid: r.status === "paid" ? "paid" : "unpaid",
           kind: (r.invoice_kind as any) ?? "standalone",
           lineItems: Array.isArray(r.line_items) ? r.line_items : null,
+          accountId: r.account_id ?? "",
+          clientVisible: r.client_visible !== false,
         },
       });
       return;

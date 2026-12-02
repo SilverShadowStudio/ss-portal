@@ -1,5 +1,6 @@
 import { Table, TableBody, TableCell, TableHeader, TableRow } from "@/components/ui/table";
 import { formatCurrency, formatDate, type MoneyInInvoice } from "@/lib/finance";
+import { PAID_GREEN } from "@/lib/invoiceUtils";
 import { useTableSort, type SortableColumn } from "@/hooks/useTableSort";
 import { SortableTh } from "@/components/ui/SortableTh";
 import { CurrencyAmount } from "@/components/finance/CurrencyAmount";
@@ -109,6 +110,14 @@ export function MoneyInTable({ rows, loading, onRowClick }: MoneyInTableProps) {
                       Not filed
                     </span>
                   )}
+                  {r.account_id && r.client_visible === false && (
+                    <span
+                      className="ml-2 text-[9px] uppercase tracking-[0.28em] text-foreground/40"
+                      title="Hidden from the client's portal"
+                    >
+                      Hidden
+                    </span>
+                  )}
                 </TableCell>
                 <TableCell className="text-sm text-standard">
                   {r.invoice_number ?? r.reference_number ?? "—"}
@@ -126,17 +135,13 @@ export function MoneyInTable({ rows, loading, onRowClick }: MoneyInTableProps) {
                   <CurrencyAmount amount={Number(r.amount ?? 0)} currency={r.currency ?? "GBP"} rateDate={r.status === "paid" ? r.paid_at : null} />
                 </TableCell>
                 <TableCell>
-                  <span
-                    className={
-                      r.status === "paid"
-                        ? "text-xs text-gold"
-                        : r.status === "overdue"
-                          ? "text-xs text-strong"
-                          : "text-xs text-standard"
-                    }
-                  >
-                    {STATUS_LABELS[r.status] ?? r.status}
-                  </span>
+                  {r.status === "paid" ? (
+                    <span className="text-xs tracking-[0.12em]" style={{ color: PAID_GREEN }}>PAID</span>
+                  ) : (
+                    <span className={r.status === "overdue" ? "text-xs text-strong" : "text-xs text-standard"}>
+                      {STATUS_LABELS[r.status] ?? r.status}
+                    </span>
+                  )}
                 </TableCell>
                 <TableCell className="text-sm text-recessive">{formatDate(r.paid_at)}</TableCell>
                 <TableCell className="text-sm text-recessive">{formatDate(r.due_date)}</TableCell>
