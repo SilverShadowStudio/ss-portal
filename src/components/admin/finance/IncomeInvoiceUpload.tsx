@@ -151,6 +151,13 @@ export function mapInvoiceToForm(data: Record<string, unknown>): FormState {
 
 interface ClientAccount { id: string; company_name: string | null; client_code: string | null }
 
+async function loadClientAccounts(): Promise<ClientAccount[]> {
+  const { data, error } = await supabase.from("accounts").select("id, company_name, client_code")
+    .neq("account_type", "team").is("archived_at", null).order("company_name");
+  if (error) console.warn("[income-invoice] client accounts failed to load", error.message);
+  return (data ?? []) as ClientAccount[];
+}
+
 const LEGAL_FORM = /\b(limited|ltd|plc|llc|inc|sarl|sas|sa|gmbh|studios?|designs?)\b\.?/gi;
 function normCompany(s: string | null | undefined): string {
   return (s ?? "").toLowerCase().replace(LEGAL_FORM, " ").replace(/[^a-z0-9]+/g, " ").trim();
@@ -226,13 +233,19 @@ export function IncomeInvoiceReviewDialog({ open, onOpenChange, initial, sourceF
 
   useEffect(() => { if (open) setForm(initial); }, [open, initial]);
 
-  // Client accounts for the link picker (team accounts excluded).
+  // Client accounts for the link picker (team accounts excluded). Retried —
+  // a failed load (e.g. mid token refresh) must not leave the link empty.
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
-    supabase.from("accounts").select("id, company_name, client_code")
-      .neq("account_type", "team").is("archived_at", null).order("company_name")
-      .then(({ data }) => { if (!cancelled) setAccounts((data ?? []) as ClientAccount[]); });
+    (async () => {
+      for (let attempt = 0; attempt < 3 && !cancelled; attempt++) {
+        const list = await loadClientAccounts();
+        if (cancelled) return;
+        if (list.length) { setAccounts(list); return; }
+        await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+      }
+    })();
     return () => { cancelled = true; };
   }, [open]);
 
@@ -254,6 +267,14 @@ export function IncomeInvoiceReviewDialog({ open, onOpenChange, initial, sourceF
     const userId = userData.user?.id;
     if (!userId) { setSaving(false); toast({ title: "Not signed in", variant: "destructive" }); return; }
 
+    // Link automatically: if no account is chosen, resolve it now from the
+    // invoice code / client name (the database trigger is the last safety net).
+    let accountId = form.accountId;
+    if (!accountId && !editId) {
+      const list = accounts.length ? accounts : await loadClientAccounts();
+      accountId = suggestAccountId(list, form.invoiceNumber, form.clientName);
+    }
+
     // Edit mode: update the existing invoice and finish (no dup check, no filing).
     if (editId) {
       const paid = form.paid === "paid";
@@ -271,7 +292,7 @@ export function IncomeInvoiceReviewDialog({ open, onOpenChange, initial, sourceF
         currency: form.currency || "GBP",
         notes: form.clientName || null,
         invoice_kind: form.kind,
-        account_id: form.accountId || null,
+        account_id: accountId || null,
         client_visible: form.clientVisible,
       } as never).eq("id", editId);
       setSaving(false);
@@ -318,7 +339,7 @@ export function IncomeInvoiceReviewDialog({ open, onOpenChange, initial, sourceF
       notes: form.clientName || null,
       invoice_kind: form.kind,
       line_items: form.lineItems ?? null,
-      account_id: form.accountId || null,
+      account_id: accountId || null,
       client_visible: form.clientVisible,
     } as never).select("id").single();
     if (error || !inserted) {
@@ -422,19 +443,18 @@ export function IncomeInvoiceReviewDialog({ open, onOpenChange, initial, sourceF
               <div className="flex items-center gap-3">
                 <Switch
                   id="client-visible"
-                  checked={!!form.accountId && form.clientVisible}
+                  checked={form.clientVisible}
                   onCheckedChange={(v) => set("clientVisible", v)}
-                  disabled={!form.accountId}
                 />
                 <Label htmlFor="client-visible" className="cursor-pointer text-[13px]">
                   Visible to client
                 </Label>
                 <span className="ml-auto text-[11px] text-foreground/33">
-                  {!form.accountId
-                    ? "Link an account to show it in their portal"
-                    : form.clientVisible
-                      ? "In their portal · no email or notification is sent"
-                      : "Hidden · admins only"}
+                  {!form.clientVisible
+                    ? "Hidden · admins only"
+                    : !form.accountId
+                      ? "Shows in their portal once it's linked to their account"
+                      : "In their portal · no email or notification is sent"}
                 </span>
               </div>
             </div>
