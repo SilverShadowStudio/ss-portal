@@ -35,6 +35,7 @@ import { NewRoundModal } from "@/components/client/NewRoundModal";
 import { RescheduleRoundModal } from "@/components/client/RescheduleRoundModal";
 import { BookingModal } from "@/components/client/BookingModal";
 import { BrandLoader } from "@/components/ui/BrandLoader";
+import { VisualsGallery } from "@/components/visuals/VisualsGallery";
 import { computeRoundSchedule } from "@/lib/roundSchedule";
 import { logActivity } from "@/lib/activityLog";
 import {
@@ -120,6 +121,10 @@ export default function Portfolio() {
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
   const [selectedScene, setSelectedScene] = useState<Scene | null>(null);
   const [selectedRound, setSelectedRound] = useState<SceneRound | null>(null);
+  // Commissions (drill-down) or Visuals (every delivered visual). The Visuals
+  // switch only appears when the account has deliverables (RLS-scoped count).
+  const [view, setView] = useState<"commissions" | "visuals">("commissions");
+  const [hasVisuals, setHasVisuals] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -136,6 +141,15 @@ export default function Portfolio() {
     fetchProjects();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
+
+  useEffect(() => {
+    let alive = true;
+    supabase.from("deliverables" as never).select("id", { count: "exact", head: true })
+      .then(({ count }) => { if (alive) { setHasVisuals((count ?? 0) > 0); if (!count) setView("commissions"); } });
+    return () => { alive = false; };
+  }, [user?.id]);
+
+  const showVisuals = view === "visuals" && !selectedProject;
 
   // Always fetch a fresh booking_mode immediately before the modal opens so
   // admin changes in another tab take effect without a page reload.
@@ -1658,7 +1672,9 @@ export default function Portfolio() {
         <div className="flex items-baseline justify-between gap-6">
           <div>
             <h1 className="font-serif text-4xl font-normal tracking-tight text-foreground md:text-5xl mb-4">
-              {selectedRound
+              {showVisuals
+                ? "YOUR VISUALS"
+                : selectedRound
                 ? `ROUND ${selectedRound.round_number.toString().padStart(2, "0")}`
                 : selectedScene
                 ? selectedScene.name.toUpperCase()
@@ -1666,13 +1682,13 @@ export default function Portfolio() {
                 ? selectedProject.name.toUpperCase()
                 : "YOUR COMMISSIONS"}
             </h1>
-            {!selectedProject && !selectedScene && !selectedRound && (
+            {!selectedProject && !selectedScene && !selectedRound && !showVisuals && (
               <p className="text-[11px] font-medium uppercase tracking-[0.2em] text-[hsl(var(--gold))]/70 font-sans mb-2">
                 Active
               </p>
             )}
           </div>
-          {!selectedRound && !(selectedScene && hasRoundInProduction) && (
+          {!selectedRound && !(selectedScene && hasRoundInProduction) && !showVisuals && (
             <button
               onClick={() => {
                 if (selectedScene) {
@@ -1697,12 +1713,41 @@ export default function Portfolio() {
           )}
         </div>
 
-        <div className="mt-2">
-          <ArborescenceTitle items={breadcrumbs} />
-        </div>
+        {!showVisuals && (
+          <div className="mt-2">
+            <ArborescenceTitle items={breadcrumbs} />
+          </div>
+        )}
+
+        {hasVisuals && !selectedProject && (
+          <div className="mt-6 flex gap-8" role="tablist">
+            {(["commissions", "visuals"] as const).map((v) => (
+              <button
+                key={v}
+                type="button"
+                role="tab"
+                aria-selected={view === v}
+                onClick={() => setView(v)}
+                className="font-sans uppercase transition-colors"
+                style={{
+                  fontSize: 11,
+                  letterSpacing: "0.24em",
+                  paddingBottom: 6,
+                  color: view === v ? "#B89A6A" : "hsl(var(--foreground) / 0.45)",
+                  borderBottom: `1px solid ${view === v ? "#B89A6A" : "transparent"}`,
+                }}
+              >
+                {v === "commissions" ? "Commissions" : "Visuals"}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
-      {/* Content */}
+      {showVisuals ? (
+        <VisualsGallery />
+      ) : (
+      /* Content */
       <AnimatePresence mode="wait">
         <motion.div
           // Keyed only on project + scene (and a flat "round" marker), so
@@ -1718,6 +1763,7 @@ export default function Portfolio() {
           {renderContent()}
         </motion.div>
       </AnimatePresence>
+      )}
     </ClientLayout>
     <NewProjectModal
       isOpen={isNewTaskModalOpen}
