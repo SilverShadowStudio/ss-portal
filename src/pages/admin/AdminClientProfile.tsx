@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { ClientInvoiceTrail } from "@/components/admin/ClientInvoiceTrail";
+import { VisualsGallery } from "@/components/visuals/VisualsGallery";
 import { ArrowLeft, Save } from "lucide-react";
 import { BrandLoader } from "@/components/ui/BrandLoader";
 import { AdminLayout } from "@/components/AdminLayout";
@@ -58,6 +59,7 @@ export default function AdminClientProfile() {
   const navigate = useNavigate();
   const { toast } = useToast();
 
+  const [tab, setTab] = useState<"profile" | "visuals">("profile");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState<FormState>(EMPTY);
@@ -281,12 +283,31 @@ export default function AdminClientProfile() {
       <h1 className="font-serif text-2xl tracking-wide text-foreground mb-2">
         Client profile
       </h1>
-      <p className="text-sm text-muted-foreground mb-10">
+      <p className="text-sm text-muted-foreground mb-6">
         Edit company and account-owner details. Email and password changes apply
         to the owner's login.
       </p>
 
-      {loading ? (
+      <div className="mb-10 flex gap-8 border-b border-border/40" role="tablist">
+        {(["profile", "visuals"] as const).map((t) => (
+          <button
+            key={t}
+            type="button"
+            role="tab"
+            aria-selected={tab === t}
+            onClick={() => setTab(t)}
+            className={`-mb-px pb-2 text-[11px] uppercase tracking-[0.24em] transition-colors ${
+              tab === t ? "border-b border-gold text-gold" : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            {t === "profile" ? "Profile" : "Visuals"}
+          </button>
+        ))}
+      </div>
+
+      {tab === "visuals" ? (
+        accountId ? <VisualsGallery clientId={accountId} /> : null
+      ) : loading ? (
         <p className="text-sm text-muted-foreground">Loading…</p>
       ) : (
         <div className="space-y-10">
